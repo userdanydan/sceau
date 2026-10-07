@@ -1,0 +1,62 @@
+# Production du site de vérification Sceau sur une VM Oracle Cloud (Ampere A1, Ubuntu 24.04 ARM).
+#   Lancé sur la VM par deploy/oracle/deploy.sh : docker compose -f deploy/oracle/compose.yaml up --build -d
+# Seul Caddy est exposé (80 pour le défi Let's Encrypt et la redirection, 443 en HTTPS). La base et le serveur
+# ne sont joignables que sur le réseau interne de compose.
+services:
+  db:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_DB: sceau
+      POSTGRES_USER: sceau
+      POSTGRES_PASSWORD: ${SCEAU_DB_PASSWORD:?.env manquant}
+    volumes:
+      - db-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U sceau -d sceau"]
+      interval: 5s
+      retries: 30
+    restart: unless-stopped
+    logging: &logs
+      # Journaux bornés (3 x 10 Mo) : rien ne s'accumule indéfiniment sur le disque.
+      driver: json-file
+      options: { max-size: "10m", max-file: "3" }
+
+  server:
+    build:
+      context: ../..
+      dockerfile: server/Dockerfile
+    image: sceau-server
+    depends_on:
+      db: { condition: service_healthy }
+    environment:
+      SCEAU_DB_URL: jdbc:postgresql://db:5432/sceau
+      SCEAU_DB_USER: sceau
+      SCEAU_DB_PASSWORD: ${SCEAU_DB_PASSWORD}
+      SCEAU_MASTER_KEY: ${SCEAU_MASTER_KEY:?.env manquant}
+      SCEAU_PUBLISH_TOKEN: ${SCEAU_PUBLISH_TOKEN:?.env manquant}
+      # Derrière Caddy : l'adresse du client vient de X-Forwarded-For (utilisée seulement pour limiter le débit).
+      SERVER_FORWARD_HEADERS_STRATEGY: native
+    read_only: true
+    tmpfs: [/tmp]
+    restart: unless-stopped
+    logging: *logs
+
+  caddy:
+    image: caddy:2
+    depends_on: [server]
+    environment:
+      SCEAU_DOMAIN: ${SCEAU_DOMAIN:?.env manquant}
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data      # certificats Let's Encrypt (à conserver : sinon redemande à chaque redémarrage)
+      - caddy-config:/config
+    restart: unless-stopped
+    logging: *logs
+
+volumes:
+  db-data:
+  caddy-data:
+  caddy-config:

@@ -1,0 +1,11 @@
+# Conventions d'encodage communes à tous les éditeurs.
+root = true
+[*]
+charset = utf-8
+# LF partout : les scripts shell et le Dockerfile cassent avec des CRLF dans l'image Linux.
+end_of_line = lf
+insert_final_newline = true
+# Répété pour les fichiers de traduction : les IDE Java ouvrent par défaut les .properties en ISO-8859-1,
+# ce qui corromprait les accents ; le générateur :core:generateMessages les lit en UTF-8.
+[*.properties]
+charset = utf-8

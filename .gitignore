@@ -1,0 +1,11 @@
+.gradle/
+build/
+.kotlin/
+.idea/
+*.iml
+.DS_Store
+local.properties
+.env
+
+# Notes locales pour les assistants de code : non versionnées (choix du propriétaire du dépôt).
+CLAUDE.md

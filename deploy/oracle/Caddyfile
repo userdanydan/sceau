@@ -1,0 +1,15 @@
+# Frontal HTTPS du site de vérification. Caddy obtient et renouvelle seul le certificat Let's Encrypt du domaine.
+#
+# Pas de journal d'accès (pas de directive `log`) : une ligne par visite contiendrait l'adresse IP et l'identifiant
+# du sceau consulté, des données personnelles sans utilité ici (RGPD, minimisation). Les erreurs de Caddy restent
+# visibles dans `docker compose logs caddy`.
+{$SCEAU_DOMAIN} {
+	encode zstd gzip
+	header {
+		# HSTS : le navigateur n'acceptera plus que HTTPS pour ce domaine (1 an). Pas de preload : réversible.
+		Strict-Transport-Security "max-age=31536000"
+		-Server
+	}
+	# Le reste des en-têtes de sécurité (CSP, no-referrer, no-store…) est posé par le serveur Sceau lui-même.
+	reverse_proxy server:8080
+}

@@ -1,0 +1,60 @@
+package be.sceau.server
+
+import be.sceau.core.PublishedSeal
+import be.sceau.server.vault.Hkdf
+import be.sceau.server.vault.SealVault
+import java.util.HexFormat
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
+import kotlin.test.assertNotEquals
+import kotlin.test.assertNull
+
+/** Chiffrement au repos des sceaux publiés (voir l'en-tête de [SealVault]). */
+class SealVaultTest {
+    private val vault = SealVault(ByteArray(32) { it.toByte() })
+    private val seal = PublishedSeal("E4X10T4QZXSV", "Jean Dupont", "Pour accord", null, "2026-10-07T12:05:30Z", demo = false)
+    private fun hex(s: String) = HexFormat.of().parseHex(s)
+
+    @Test
+    fun `HKDF suit le RFC 5869 (vecteur de test 1)`() {
+        val okm = Hkdf.derive(ByteArray(22) { 0x0b }, hex("000102030405060708090a0b0c"), hex("f0f1f2f3f4f5f6f7f8f9"), 42)
+        assertEquals("3cb25f25faacd57a90434f64d0362f2a2d2d0a90cf1a5a4c5db02d56ecc4c5bf34007208d5b887185865", HexFormat.of().formatHex(okm))
+    }
+
+    @Test
+    fun `un sceau chiffré se relit avec son identifiant, en minuscules aussi`() {
+        val sealed = vault.seal(seal)
+        assertEquals(seal, vault.open("E4X10T4QZXSV", sealed))
+        assertEquals(seal, vault.open("e4x10t4qzxsv", sealed.copy(lookup = vault.lookup("e4x10t4qzxsv"))))
+    }
+
+    @Test
+    fun `ni le nom ni l'identifiant n'apparaissent dans ce qui est stocké`() {
+        val sealed = vault.seal(seal)
+        val stored = sealed.lookup + String(sealed.ciphertext, Charsets.ISO_8859_1)
+        assertFalse("Jean" in stored || "E4X10T4QZXSV" in stored)
+    }
+
+    @Test
+    fun `sans le bon identifiant ou avec une donnée altérée, rien ne se déchiffre`() {
+        val sealed = vault.seal(seal)
+        assertNull(vault.open("AAAAAAAAAAAA", sealed))
+        val tampered = sealed.ciphertext.copyOf().also { it[0] = (it[0].toInt() xor 1).toByte() }
+        assertNull(vault.open("E4X10T4QZXSV", sealed.copy(ciphertext = tampered)))
+        assertNull(vault.open("E4X10T4QZXSV", sealed.copy(lookup = vault.lookup("AAAAAAAAAAAA"))), "ligne déplacée")
+    }
+
+    @Test
+    fun `chaque chiffrement tire un nonce neuf`() {
+        assertNotEquals(vault.seal(seal).nonce.toList(), vault.seal(seal).nonce.toList())
+    }
+
+    @Test
+    fun `une clé maîtresse trop courte ou un jeton faible empêchent le démarrage`() {
+        assertFailsWith<IllegalArgumentException> { SealVault(ByteArray(16)) }
+        assertFailsWith<IllegalArgumentException> { AppProperties(masterKey = "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=", publishToken = "court") }
+        assertFailsWith<IllegalArgumentException> { AppProperties(masterKey = "", publishToken = "x".repeat(40)) }
+    }
+}

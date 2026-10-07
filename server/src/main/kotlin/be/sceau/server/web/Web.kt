@@ -1,0 +1,293 @@
+package be.sceau.server.web
+
+import be.sceau.core.Conformity
+import be.sceau.core.Product
+import be.sceau.core.PublishRequest
+import be.sceau.core.SealId
+import be.sceau.core.TrustDisplay
+import be.sceau.core.i18n.K
+import be.sceau.core.i18n.Tr
+import be.sceau.server.AppProperties
+import be.sceau.server.SealService
+import be.sceau.server.vault.SealVault
+import be.sceau.signing.PadesVerifier
+import be.sceau.signing.SignatureCheck
+import jakarta.servlet.FilterChain
+import jakarta.servlet.http.HttpServletRequest
+import jakarta.servlet.http.HttpServletResponse
+import kotlinx.html.*
+import kotlinx.html.stream.createHTML
+import kotlinx.serialization.json.Json
+import org.springframework.http.HttpStatus
+import org.springframework.http.MediaType
+import org.springframework.http.ResponseEntity
+import org.springframework.http.converter.HttpMessageConverters
+import org.springframework.web.servlet.view.RedirectView
+import org.springframework.http.converter.json.KotlinSerializationJsonHttpMessageConverter
+import org.springframework.stereotype.Component
+import org.springframework.web.bind.annotation.*
+import org.springframework.web.filter.OncePerRequestFilter
+import org.springframework.web.multipart.MaxUploadSizeExceededException
+import org.springframework.web.multipart.MultipartFile
+import org.springframework.web.servlet.config.annotation.WebMvcConfigurer
+import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+import java.time.format.FormatStyle
+import java.util.Locale
+
+/**
+ * API de publication utilisée par l'appli bureau (`SealPublisher`). Authentifiée par un jeton « Bearer » comparé en
+ * temps constant. Les réponses ne portent aucun détail qui aiderait à deviner quels sceaux existent.
+ */
+@RestController
+@RequestMapping("/api/seals")
+class SealApi(private val service: SealService, private val props: AppProperties) {
+
+    @PostMapping(consumes = [MediaType.APPLICATION_JSON_VALUE])
+    fun publish(@RequestHeader("Authorization", required = false) auth: String?, @RequestBody req: PublishRequest): ResponseEntity<Unit> {
+        if (!authorized(auth)) return ResponseEntity.status(HttpStatus.UNAUTHORIZED).build()
+        return when (service.publish(req.seal, req.retentionMonths)) {
+            SealService.PublishResult.CREATED -> ResponseEntity.status(HttpStatus.CREATED).build()
+            SealService.PublishResult.ALREADY_PUBLISHED -> ResponseEntity.status(HttpStatus.CONFLICT).build()
+            SealService.PublishResult.INVALID -> ResponseEntity.badRequest().build()
+        }
+    }
+
+    /** Idempotent : 204 que le sceau ait existé ou non, pour que la réponse ne révèle rien. */
+    @DeleteMapping("/{sealId}")
+    fun withdraw(@RequestHeader("Authorization", required = false) auth: String?, @PathVariable sealId: String): ResponseEntity<Unit> {
+        if (!authorized(auth)) return ResponseEntity.status(HttpStatus.UNAUTHORIZED).build()
+        service.withdraw(sealId)
+        return ResponseEntity.noContent().build()
+    }
+
+    private fun authorized(header: String?): Boolean {
+        val token = header?.removePrefix("Bearer ")?.trim() ?: return false
+        return SealVault.sameSecret(token, props.publishToken)
+    }
+}
+
+/**
+ * Pages publiques, rendues côté serveur en HTML simple : la page derrière le QR s'ouvre sur un téléphone juste
+ * après un scan, elle doit donc être légère et immédiate (pas de bundle Wasm, aucun JavaScript).
+ */
+@RestController
+class Pages(private val service: SealService) {
+    // Les dates sont affichées à l'heure belge, celle du signataire, quel que soit le fuseau du serveur (UTC en conteneur).
+    private val zone = ZoneId.of("Europe/Brussels")
+
+    @GetMapping("/", produces = [MediaType.TEXT_HTML_VALUE])
+    fun home(req: HttpServletRequest): String = homePage(tr(req), null)
+
+    /**
+     * Accueil avec, pour qui ne peut pas scanner le QR (malvoyant, copie papier), un champ où saisir l'identifiant
+     * imprimé sur le cachet (WCAG 1.1.1). Formulaire GET sans script : il mène à [lookup], qui redirige vers `/V/<id>`.
+     * L'erreur est placée AVANT le formulaire et reliée au champ (`aria-describedby`).
+     */
+    private fun homePage(t: Tr, error: String?): String = page(t, t(K.WEB_TITLE), titleTag = (error?.let { t(K.WEB_ERROR_PREFIX) + " " } ?: "") + t(K.WEB_TITLE)) {
+        p { +t(K.WEB_HOME_INTRO) }
+        error?.let { p("error") { id = "id-error"; attributes["role"] = "alert"; +it } }
+        form(action = "/V", method = FormMethod.get) {
+            label {
+                +t(K.WEB_ID_LABEL)
+                input(InputType.text, name = "id") {
+                    required = true; maxLength = "40"; autoComplete = "off"
+                    attributes["autocapitalize"] = "characters"
+                    attributes["aria-describedby"] = if (error != null) "id-help id-error" else "id-help"
+                    if (error != null) attributes["aria-invalid"] = "true"
+                }
+            }
+            button(type = ButtonType.submit) { +t(K.WEB_ID_SUBMIT) }
+        }
+        p("muted") { id = "id-help"; +t(K.WEB_ID_HELP) }
+        p { a("/verifier") { +t(K.WEB_VERIFY_LINK) } }
+    }
+
+    /**
+     * `/V?id=…` : cible du formulaire de l'accueil. L'identifiant est normalisé par core ([SealId.normalize]) ; seul un
+     * identifiant à 12 caractères sûrs est redirigé, donc la redirection ne peut jamais mener hors du site.
+     */
+    @GetMapping("/V", "/v", produces = [MediaType.TEXT_HTML_VALUE])
+    fun lookup(@RequestParam("id", required = false) id: String?, req: HttpServletRequest, res: HttpServletResponse): Any {
+        val normalized = id?.let(SealId::normalize)
+        if (normalized == null) {
+            res.status = HttpStatus.BAD_REQUEST.value()
+            return homePage(tr(req), tr(req)(K.WEB_ID_INVALID))
+        }
+        return RedirectView("/V/$normalized")
+    }
+
+    /** `/V/<ID>` est ce qu'ouvre l'URL en majuscules du QR ; `/v/<id>` pour qui la tape à la main. */
+    @GetMapping("/V/{sealId}", "/v/{sealId}", produces = [MediaType.TEXT_HTML_VALUE])
+    fun seal(@PathVariable sealId: String, req: HttpServletRequest, res: HttpServletResponse): String {
+        val t = tr(req)
+        val found = service.find(sealId)
+        if (found == null) {
+            // Inconnu, expiré et retiré se ressemblent : la page ne confirme pas qu'un sceau a jamais existé.
+            res.status = HttpStatus.NOT_FOUND.value()
+            return page(t, t(K.WEB_NOT_FOUND_TITLE)) {
+                p { +t(K.WEB_NOT_FOUND) }
+                p { a("/") { +t(K.WEB_BACK_HOME) } }
+            }
+        }
+        val s = found.seal
+        return page(t, t(K.WEB_SEAL_TITLE, s.sealId)) {
+            if (s.demo) p("warning") { +t(K.WEB_SEAL_DEMO) }
+            dl {
+                dt { +t(K.WEB_SEAL_SIGNED_BY) }; dd { strong { +s.signerName } }
+                dt { +t(K.WEB_SEAL_MENTION) }; dd { +s.mentionText }
+                s.reservationType?.let { type ->
+                    dt { +t(K.WEB_SEAL_RESERVATION) }
+                    dd { +t(type.labelKey); br; small { +t(K.WEB_SEAL_RESERVATION_NOTE) } }
+                }
+                dt { +t(K.WEB_SEAL_DATE) }; dd { +format(Instant.parse(s.signedAt), t) }
+            }
+            p { +t(K.WEB_SEAL_DECLARED) }
+            p { +t(K.WEB_SEAL_COMPARE) }
+            p { a("/verifier") { +t(K.WEB_VERIFY_LINK) } }
+            p("muted") { +t(K.WEB_SEAL_KEPT_UNTIL, formatDate(found.expiresAt, t)) }
+        }
+    }
+
+    @GetMapping("/verifier", produces = [MediaType.TEXT_HTML_VALUE])
+    fun verifyForm(req: HttpServletRequest): String = verifyPage(tr(req), null, null)
+
+    /**
+     * Vérifie un PDF signé déposé. Les octets ne vivent qu'en mémoire le temps de la vérification (seuil multipart
+     * au-dessus de la taille limite : pas de fichier temporaire) et sont écrasés juste après ; rien n'est stocké ni
+     * journalisé, le résultat n'est renvoyé qu'à la personne qui a déposé le fichier.
+     */
+    @PostMapping("/verifier", produces = [MediaType.TEXT_HTML_VALUE])
+    fun verify(@RequestParam("pdf") file: MultipartFile, req: HttpServletRequest, res: HttpServletResponse): String {
+        val t = tr(req)
+        val bytes = file.bytes
+        return try {
+            val checks = runCatching { PadesVerifier.verify(bytes) }.getOrNull()
+            if (checks == null) {
+                res.status = HttpStatus.UNPROCESSABLE_CONTENT.value()
+                verifyPage(t, null, t(K.WEB_VERIFY_UNREADABLE))
+            } else {
+                verifyPage(t, checks, null)
+            }
+        } finally {
+            bytes.fill(0)
+        }
+    }
+
+    /** Fichier au-delà de `max-file-size` (application.yaml) : la page explique la limite au lieu d'une erreur brute. */
+    @ExceptionHandler(MaxUploadSizeExceededException::class)
+    fun tooLarge(req: HttpServletRequest, res: HttpServletResponse): String {
+        res.status = HttpStatus.CONTENT_TOO_LARGE.value()
+        res.contentType = MediaType.TEXT_HTML_VALUE
+        return verifyPage(tr(req), null, tr(req)(K.WEB_VERIFY_TOO_LARGE))
+    }
+
+    private fun verifyPage(t: Tr, checks: List<SignatureCheck>?, error: String?): String =
+        page(t, t(K.WEB_VERIFY_TITLE), titleTag = (error?.let { t(K.WEB_ERROR_PREFIX) + " " } ?: "") + t(K.WEB_VERIFY_TITLE)) {
+            p { +t(K.WEB_VERIFY_INTRO) }
+            // Erreur avant le formulaire (le lecteur d'écran la rencontre d'abord) et reliée au champ fautif.
+            error?.let { p("error") { id = "verify-error"; attributes["role"] = "alert"; +it } }
+            form(action = "/verifier", method = FormMethod.post, encType = FormEncType.multipartFormData) {
+                label {
+                    +t(K.WEB_VERIFY_CHOOSE)
+                    input(InputType.file, name = "pdf") {
+                        accept = "application/pdf"; required = true
+                        if (error != null) { attributes["aria-describedby"] = "verify-error"; attributes["aria-invalid"] = "true" }
+                    }
+                }
+                button(type = ButtonType.submit) { +t(K.WEB_VERIFY_SUBMIT) }
+            }
+            checks?.let { list ->
+                h2 { +t(K.WEB_VERIFY_RESULTS) }
+                if (list.isEmpty()) p { +t(K.VERIFY_NONE) }
+                list.forEach { c ->
+                    div("check") {
+                        // Intégrité (toujours contrôlée) et origine du certificat (jamais vérifiée ici) sont des
+                        // lignes distinctes : le nom n'est jamais présenté comme une identité garantie (voir TrustDisplay).
+                        if (c.intact) p("ok") { +t(K.VERIFY_INTACT) } else p("error") { +t(K.VERIFY_BROKEN) }
+                        p { +t(K.VERIFY_SIGNER, c.signerName) }
+                        p(if (c.trusted) "ok" else "warning") { +t(TrustDisplay.messageKey(c.trusted)) }
+                        p("muted") { +t(K.VERIFY_INDICATION, c.indication) }
+                        c.signingTime?.let { p { +t(K.VERIFY_DATE, format(it.toInstant(), t)) } }
+                        c.reason?.let { p { +t(K.VERIFY_REASON, it) } }
+                    }
+                }
+            }
+        }
+
+    /**
+     * Gabarit commun. `main` = repère de navigation (WCAG 1.3.1) ; le pied de page identifie le produit : logiciel
+     * indépendant, contact (une seule source : [Product]), portée de ce que le site affirme, mention de contrôle de conformité
+     * (valeurs de [Conformity], tirées de docs/conformite.md) et confidentialité.
+     */
+    private fun page(t: Tr, title: String, titleTag: String = title, body: DIV.(Tr) -> Unit): String = "<!doctype html>\n" + createHTML().html {
+        lang = t.language
+        head {
+            meta(charset = "utf-8")
+            meta(name = "viewport", content = "width=device-width, initial-scale=1")
+            // Les noms des signataires ne doivent pas finir dans les moteurs de recherche.
+            meta(name = "robots", content = "noindex, nofollow")
+            title { +titleTag }
+            link(rel = "stylesheet", href = "/style.css")
+        }
+        body {
+            div("page") {
+                main {
+                    h1 { +title }
+                    div { body(t) }
+                }
+                footer {
+                    p { +t(K.WEB_FOOTER_INDEPENDENT, Product.LICENSE_SPDX) }
+                    p {
+                        +t(K.WEB_FOOTER_CONTACT, Product.CONTACT_NAME); +" "
+                        a("mailto:${Product.CONTACT_EMAIL}") { +Product.CONTACT_EMAIL }
+                    }
+                    p { +t(K.WEB_FOOTER_SCOPE) }
+                    p { +t(K.WEB_FOOTER_COMPLIANCE, Conformity.MODEL, Conformity.CHECK_DATE, Conformity.RGPD_OPEN_HIGH + Conformity.RGPD_OPEN_MEDIUM + Conformity.RGPD_OPEN_MINOR) }
+                    p { +t(K.WEB_PRIVACY) }
+                }
+            }
+        }
+    }
+
+    // Langue tirée d'Accept-Language ; une langue non prise en charge retombe sur le français (Tr).
+    private fun tr(req: HttpServletRequest) = Tr.forLocale(req.locale.toLanguageTag())
+    private fun locale(t: Tr) = Locale.of(t.language, "BE")
+    private fun format(i: Instant, t: Tr) =
+        DateTimeFormatter.ofLocalizedDateTime(FormatStyle.MEDIUM, FormatStyle.SHORT).withLocale(locale(t)).withZone(zone).format(i)
+    private fun formatDate(i: Instant, t: Tr) =
+        DateTimeFormatter.ofLocalizedDate(FormatStyle.LONG).withLocale(locale(t)).withZone(zone).format(i)
+}
+
+/**
+ * En-têtes de sécurité sur chaque réponse :
+ *  - CSP : seulement notre propre feuille de style, aucun script, aucun cadre : rien de tiers ne peut s'exécuter
+ *    ni être chargé ;
+ *  - no-referrer : suivre un lien depuis une page de sceau ne dit pas au site suivant quel sceau a été consulté ;
+ *  - no-store : les pages de sceau (des noms) ne sont gardées ni dans les caches du navigateur ni dans ceux des proxys ;
+ *  - X-Robots-Tag : comme la balise meta, mais aussi pour les réponses non HTML ;
+ *  - Permissions-Policy : le site n'a besoin ni de caméra, ni de micro, ni de localisation.
+ */
+@Component
+class SecurityHeaders : OncePerRequestFilter() {
+    override fun doFilterInternal(req: HttpServletRequest, res: HttpServletResponse, chain: FilterChain) {
+        res.setHeader("Content-Security-Policy", "default-src 'none'; style-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'")
+        res.setHeader("Referrer-Policy", "no-referrer")
+        res.setHeader("X-Content-Type-Options", "nosniff")
+        res.setHeader("Cache-Control", "no-store")
+        res.setHeader("X-Robots-Tag", "noindex, nofollow")
+        res.setHeader("Permissions-Policy", "camera=(), microphone=(), geolocation=()")
+        chain.doFilter(req, res)
+    }
+}
+
+/** kotlinx.serialization pour le JSON du domaine (même encodage que l'appli bureau), valeurs par défaut comprises. */
+@Component
+class JsonConfig : WebMvcConfigurer {
+    override fun configureMessageConverters(builder: HttpMessageConverters.ServerBuilder) {
+        builder.withKotlinSerializationJsonConverter(
+            KotlinSerializationJsonHttpMessageConverter(Json { encodeDefaults = true; ignoreUnknownKeys = true }),
+        )
+    }
+}

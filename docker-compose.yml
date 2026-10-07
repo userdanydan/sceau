@@ -1,0 +1,40 @@
+# Boucle locale du site de vérification : Postgres 17 + serveur Sceau.
+#   ./scripts/init-env.sh          (une fois : génère .env avec des secrets aléatoires)
+#   docker compose up --build -d   puis http://localhost:8080
+# Les ports sont publiés sur 127.0.0.1 uniquement : rien n'est accessible depuis le réseau.
+services:
+  db:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_DB: sceau
+      POSTGRES_USER: sceau
+      POSTGRES_PASSWORD: ${SCEAU_DB_PASSWORD:?lancer scripts/init-env.sh}
+    volumes:
+      - db-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U sceau -d sceau"]
+      interval: 3s
+      retries: 20
+    # Pas de port publié : la base n'est joignable que par le serveur, sur le réseau interne de compose.
+
+  server:
+    build:
+      context: .
+      dockerfile: server/Dockerfile
+    image: sceau-server
+    depends_on:
+      db: { condition: service_healthy }
+    environment:
+      SCEAU_DB_URL: jdbc:postgresql://db:5432/sceau
+      SCEAU_DB_USER: sceau
+      SCEAU_DB_PASSWORD: ${SCEAU_DB_PASSWORD}
+      SCEAU_MASTER_KEY: ${SCEAU_MASTER_KEY:?lancer scripts/init-env.sh}
+      SCEAU_PUBLISH_TOKEN: ${SCEAU_PUBLISH_TOKEN:?lancer scripts/init-env.sh}
+    ports:
+      - "127.0.0.1:8080:8080"
+    read_only: true
+    tmpfs: [/tmp]
+    restart: unless-stopped
+
+volumes:
+  db-data:

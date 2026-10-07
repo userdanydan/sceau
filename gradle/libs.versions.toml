@@ -1,0 +1,48 @@
+# Versions vérifiées sur Maven Central (2026-10-07) : dernières versions stables.
+[versions]
+kotlin = "2.4.20"
+compose = "1.12.1"
+material3 = "1.9.0"
+coroutines = "1.11.0"
+serialization = "1.11.0"
+kover = "0.9.11"
+# EU Digital Signature Services : l'implémentation de référence des formats de signature eIDAS (PAdES pour le PDF),
+# utilisée aussi par l'administration belge. Apporte PDFBox 3.0.8 et BouncyCastle 1.85 en transitif.
+dss = "6.5"
+zxing = "3.5.4"
+springBoot = "4.1.1"
+kotlinxHtml = "0.12.0"
+testcontainers = "2.0.5"
+# Même BouncyCastle que celui de DSS 6.5, pour le certificat de démonstration (pas de conflit de versions à l'exécution).
+bouncycastle = "1.85"
+
+[libraries]
+spring-boot-bom = { module = "org.springframework.boot:spring-boot-dependencies", version.ref = "springBoot" }
+kotlinx-html = { module = "org.jetbrains.kotlinx:kotlinx-html-jvm", version.ref = "kotlinxHtml" }
+testcontainers-postgresql = { module = "org.testcontainers:testcontainers-postgresql", version.ref = "testcontainers" }
+coroutines-swing = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-swing", version.ref = "coroutines" }
+coroutines-test = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-test", version.ref = "coroutines" }
+serialization-json = { module = "org.jetbrains.kotlinx:kotlinx-serialization-json", version.ref = "serialization" }
+material3 = { module = "org.jetbrains.compose.material3:material3", version.ref = "material3" }
+dss-pades-pdfbox = { module = "eu.europa.ec.joinup.sd-dss:dss-pades-pdfbox", version.ref = "dss" }
+dss-token = { module = "eu.europa.ec.joinup.sd-dss:dss-token", version.ref = "dss" }
+dss-validation = { module = "eu.europa.ec.joinup.sd-dss:dss-validation", version.ref = "dss" }
+dss-utils-apache = { module = "eu.europa.ec.joinup.sd-dss:dss-utils-apache-commons", version.ref = "dss" }
+# CMS (le conteneur de signature dans PAdES) : DSS exige une implémentation ; « object » est la plus simple, en mémoire.
+dss-cms-object = { module = "eu.europa.ec.joinup.sd-dss:dss-cms-object", version.ref = "dss" }
+# Politique de validation par défaut (constraint.xml) utilisée par la vérification de signature.
+dss-policy-jaxb = { module = "eu.europa.ec.joinup.sd-dss:dss-policy-jaxb", version.ref = "dss" }
+dss-crl-parser = { module = "eu.europa.ec.joinup.sd-dss:dss-crl-parser-x509crl", version.ref = "dss" }
+zxing-core = { module = "com.google.zxing:core", version.ref = "zxing" }
+zxing-javase = { module = "com.google.zxing:javase", version.ref = "zxing" }
+bouncycastle-pkix = { module = "org.bouncycastle:bcpkix-jdk18on", version.ref = "bouncycastle" }
+
+[plugins]
+kotlinJvm = { id = "org.jetbrains.kotlin.jvm", version.ref = "kotlin" }
+kotlinSpring = { id = "org.jetbrains.kotlin.plugin.spring", version.ref = "kotlin" }
+springBoot = { id = "org.springframework.boot", version.ref = "springBoot" }
+kotlinMultiplatform = { id = "org.jetbrains.kotlin.multiplatform", version.ref = "kotlin" }
+kotlinSerialization = { id = "org.jetbrains.kotlin.plugin.serialization", version.ref = "kotlin" }
+composeCompiler = { id = "org.jetbrains.kotlin.plugin.compose", version.ref = "kotlin" }
+composeMultiplatform = { id = "org.jetbrains.compose", version.ref = "compose" }
+kover = { id = "org.jetbrains.kotlinx.kover", version.ref = "kover" }

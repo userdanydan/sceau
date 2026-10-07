@@ -1,0 +1,45 @@
+# Serveur de vérification Sceau. Chaque secret vient de l'environnement et n'a AUCUNE valeur par défaut utilisable :
+# le serveur refuse de démarrer sans eux (voir AppProperties).
+app:
+  # 32 octets aléatoires, en base64. Dérive la clé de recherche et les clés de chiffrement par sceau (vault/SealVault).
+  master-key: ${SCEAU_MASTER_KEY:}
+  # Jeton « Bearer » envoyé par l'appli bureau pour publier ou retirer un sceau.
+  publish-token: ${SCEAU_PUBLISH_TOKEN:}
+
+spring:
+  datasource:
+    url: ${SCEAU_DB_URL:jdbc:postgresql://localhost:5432/sceau}
+    username: ${SCEAU_DB_USER:sceau}
+    password: ${SCEAU_DB_PASSWORD:}
+  # Threads virtuels : la vérification DSS bloque (I/O, calcul) ; chaque requête a son thread sans épuiser un pool.
+  threads.virtual.enabled: true
+  # Erreurs au format RFC 9457 (application/problem+json) plutôt que la page d'erreur HTML par défaut.
+  mvc.problemdetails.enabled: true
+  servlet:
+    multipart:
+      # Taille maximale d'un PDF déposé pour vérification. Un contrat signé dépasse rarement quelques Mo :
+      # 20 Mo laisse de la marge (scans, annexes) tout en bornant la mémoire, puisque le fichier reste en mémoire.
+      max-file-size: 20MB
+      # 1 Mo de plus que le fichier : place pour l'enveloppe multipart et les autres champs du formulaire.
+      max-request-size: 21MB
+      # Au-dessus de max-file-size : un PDF déposé n'est jamais écrit dans un fichier temporaire sur disque, il reste
+      # en mémoire et disparaît avec la requête (RGPD : rien à effacer ensuite).
+      file-size-threshold: 25MB
+
+server:
+  # Derrière Docker, le port n'est publié que sur 127.0.0.1 (docker-compose.yml).
+  port: 8080
+  # Laisse finir les requêtes en cours (vérification d'un PDF) avant l'arrêt du conteneur.
+  shutdown: graceful
+
+management:
+  # Seul /actuator/health est exposé (sonde de disponibilité) : les autres points révèlent la configuration.
+  endpoints.web.exposure.include: health
+
+logging:
+  level:
+    # DSS journalise les détails des certificats (DN du sujet, c.-à-d. les noms et le numéro de registre national eID)
+    # pendant la validation : réduit au silence, un log est une copie de données personnelles que personne n'effacerait.
+    eu.europa.esig: OFF
+    # PDFBox avertit abondamment sur des PDF imparfaits mais lisibles : seules les vraies erreurs restent.
+    org.apache.pdfbox: ERROR
