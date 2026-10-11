@@ -398,6 +398,18 @@ class Pages(
         }
         body {
             div("page") {
+                // Choix de la langue tout en haut, avant le titre : le visiteur qui ne lit pas la langue affichée doit
+                // le trouver d'emblée. Lien vers la même page (« ?lang= » relatif), sans cookie. Chaque nom est écrit
+                // dans sa propre langue et balisé comme tel (WCAG 3.1.2).
+                header {
+                    nav("languages") {
+                        attributes["aria-label"] = t(K.WEB_LANGUAGE)
+                        LANGUAGES.filter { it.first in Tr.SUPPORTED }.forEach { (code, name) ->
+                            if (code == t.language) span { attributes["lang"] = code; attributes["aria-current"] = "true"; +name }
+                            else a("?${SiteLocaleResolver.PARAM}=$code") { attributes["lang"] = code; attributes["hreflang"] = code; +name }
+                        }
+                    }
+                }
                 main {
                     h1 { +title }
                     div { body(t) }
@@ -420,16 +432,6 @@ class Pages(
                         +t(K.WEB_FOOTER_COMPLIANCE, Conformity.MODEL, Conformity.CHECK_DATE, rgpd, security, Conformity.SECURITY_OPEN_CRITICAL + Conformity.SECURITY_OPEN_HIGH)
                     }
                     p { +t(K.WEB_PRIVACY); +" "; a(t.link("/confidentialite")) { +t(K.WEB_PRIVACY_LINK) } }
-                    // Choix de la langue : lien vers la même page (« ?lang= » relatif), sans cookie. Chaque nom est
-                    // écrit dans sa propre langue et balisé comme tel (WCAG 3.1.2).
-                    nav {
-                        attributes["aria-label"] = t(K.WEB_LANGUAGE)
-                        LANGUAGES.filter { it.first in Tr.SUPPORTED }.forEachIndexed { i, (code, name) ->
-                            if (i > 0) +" · "
-                            if (code == t.language) span { attributes["lang"] = code; attributes["aria-current"] = "true"; strong { +name } }
-                            else a("?${SiteLocaleResolver.PARAM}=$code") { attributes["lang"] = code; attributes["hreflang"] = code; +name }
-                        }
-                    }
                 }
             }
         }

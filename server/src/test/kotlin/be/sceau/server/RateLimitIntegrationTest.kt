@@ -106,13 +106,14 @@ class RateLimitIntegrationTest {
     }
 
     @Test
-    fun `la langue se choisit dans le pied de page, sans cookie, et les liens internes la gardent`() {
+    fun `la langue se choisit en haut de chaque page, avant le contenu, sans cookie, et les liens internes la gardent`() {
         val res = mvc.perform(get("/conditions").param("lang", "nl").header("Accept-Language", "fr").with(from("203.0.113.10")))
             .andExpect(status().isOk)
             .andExpect(content().string(containsString("<html lang=\"nl\"")))
             .andExpect(content().string(containsString("Gebruiksvoorwaarden")))
             .andExpect(content().string(containsString("href=\"/confidentialite?lang=nl\"")))
             .andExpect(content().string(containsString("href=\"?lang=fr\"")))
+            .andExpect(content().string(org.hamcrest.Matchers.matchesPattern("(?s).*<header>\\s*<nav class=\"languages\".*</header>\\s*<main>.*")))
             .andReturn().response
         assert(res.getHeader("Set-Cookie") == null) { "aucun cookie pour retenir la langue" }
         mvc.perform(get("/").header("Accept-Language", "nl-BE")).andExpect(content().string(containsString("<html lang=\"nl\"")))
