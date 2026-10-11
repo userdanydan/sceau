@@ -1,5 +1,5 @@
 # Production du site de vérification Sceau sur une VM Oracle Cloud (Ampere A1, Ubuntu 24.04 ARM).
-#   Lancé sur la VM par deploy/oracle/deploy.sh : docker compose -f deploy/oracle/compose.yaml up --build -d
+#   Lancé sur la VM par deploy/oracle/deploy.sh : docker compose -f deploy/oracle/compose.yaml up -d
 # Seul Caddy est exposé (80 pour le défi Let's Encrypt et la redirection, 443 en HTTPS). La base et le serveur
 # ne sont joignables que sur le réseau interne de compose.
 services:
@@ -22,10 +22,8 @@ services:
       options: { max-size: "10m", max-file: "3" }
 
   server:
-    build:
-      context: ../..
-      dockerfile: server/Dockerfile
-    image: sceau-server
+    # Image construite sur le Mac et envoyée par deploy.sh (rien n'est compilé sur la VM) ; étiquette = commit git.
+    image: sceau-server:${SCEAU_IMAGE_TAG:?.env manquant}
     depends_on:
       db: { condition: service_healthy }
     environment:

@@ -56,6 +56,13 @@ Protection des données publiées :
   rattacher à une autorité reconnue : une signature eID apparaît « INDETERMINATE » (non vérifiée) ; pour une vérification
   complète, utiliser le validateur de l'Union européenne.
 
+### Production (Oracle Cloud, Francfort)
+
+`deploy/oracle/` contient la mise en ligne : VM Oracle (UE), Caddy devant le serveur (HTTPS Let's Encrypt, HSTS, **aucun
+journal d'accès**), seuls les ports 80 et 443 exposés. Voir `deploy/oracle/compose.yaml` et `deploy/oracle/deploy.sh`.
+Le serveur y limite le débit par adresse IP (en mémoire seulement, jamais journalisée) et publie sa notice sur
+`/confidentialite`.
+
 ## À propos, licences, contact
 
 - Écran **À propos** dans l'appli (bouton en haut du panneau gauche) : version, ce que valent la signature et la
@@ -89,8 +96,8 @@ desktopApp/build/compose/binaries/main/app/Sceau.app/Contents/MacOS/Sceau --self
   eID apparaît INDETERMINATE. La validation par les listes de confiance de l'UE a été abandonnée (décision 2026-10-07).
 - **Pas encore essayé avec une vraie signature eID** : aucune n'était disponible ; le chemin carte n'a jamais été essayé avec
   une vraie carte (aucun lecteur branché pendant le développement).
-- Site de vérification : boucle locale uniquement pour l'instant (pas de HTTPS ni de limitation de débit : à ajouter
-  avant toute mise en ligne).
+- Site de vérification : limitation de débit par IP en place (10/min sur `/verifier`, 30/min sur `/api`, 60/min sur `/V`) ;
+  la production (HTTPS) est décrite dans `deploy/oracle/`. Le serveur n'a pas de répartition de charge : une seule instance.
 - Pages avec rotation (/Rotate) : le placement suppose une page non tournée.
 
 ## Contrôle de conformité

@@ -1,4 +1,4 @@
-package be.sceau.desktop.seal
+package be.sceau.stamp
 
 import be.sceau.core.Placement
 import be.sceau.core.StampScale
@@ -39,10 +39,10 @@ object StampImage {
     private val ALERT = Color(0xB4, 0x23, 0x18)
 
     /**
-     * [demo] : la dernière ligne (« DÉMONSTRATION », voir `StampText`) est dessinée en gras rouge, pour qu'on ne
-     * puisse pas la manquer.
+     * [alertLastLine] : la dernière ligne est un avertissement (« DÉMONSTRATION » ou « Identité non vérifiée », voir
+     * `StampText`) et est dessinée en gras rouge, pour qu'on ne puisse pas la manquer.
      */
-    fun render(qr: BufferedImage, lines: List<String>, scale: Float = StampScale.DEFAULT, demo: Boolean = false): BufferedImage {
+    fun render(qr: BufferedImage, lines: List<String>, scale: Float = StampScale.DEFAULT, alertLastLine: Boolean = false): BufferedImage {
         val w = (Placement.STAMP_WIDTH_PT * scale * PX_PER_PT).toInt()
         val h = (Placement.STAMP_HEIGHT_PT * scale * PX_PER_PT).toInt()
         val pad = (PADDING * scale).toInt()
@@ -73,7 +73,7 @@ object StampImage {
         var y = (h - lineHeight * lines.size) / 2 + size
         lines.forEachIndexed { i, line ->
             // Lignes 1 et 2 (nom du signataire, mention) en gras : c'est ce que le lecteur cherche.
-            val alert = demo && i == lines.lastIndex
+            val alert = alertLastLine && i == lines.lastIndex
             val bold = i == 1 || i == 2 || alert
             g.font = Font(Font.SANS_SERIF, if (bold) Font.BOLD else Font.PLAIN, size.toInt())
             g.color = if (alert) ALERT else if (bold) INK else MUTED

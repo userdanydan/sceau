@@ -51,6 +51,7 @@ class VerificationSiteTest {
     @Autowired lateinit var jdbc: JdbcClient
     @Autowired lateinit var clock: MutableClock
     @Autowired lateinit var service: SealService
+    @Autowired lateinit var limits: be.sceau.server.web.RateLimitFilter
 
     private val token = "Bearer jeton-de-test-suffisamment-long-0123456789"
     private val start = java.time.Instant.parse("2026-10-07T12:00:00Z")
@@ -60,6 +61,8 @@ class VerificationSiteTest {
     fun reset() {
         jdbc.sql("truncate published_seal").update()
         clock.now = start
+        // L'horloge figée ne fait jamais expirer les fenêtres de limitation : on repart de compteurs vides.
+        limits.reset()
     }
 
     private fun publish(s: PublishedSeal = seal, months: Int = 12, auth: String? = token) =

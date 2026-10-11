@@ -11,9 +11,9 @@ import be.sceau.core.StampText
 import be.sceau.core.VerificationUrl
 import be.sceau.core.i18n.K
 import be.sceau.core.i18n.Tr
-import be.sceau.desktop.pdf.PdfFiles
-import be.sceau.desktop.seal.ArmorialQrImage
-import be.sceau.desktop.seal.StampImage
+import be.sceau.stamp.PdfFiles
+import be.sceau.stamp.ArmorialQrImage
+import be.sceau.stamp.StampImage
 import be.sceau.signing.DemoKey
 import be.sceau.signing.PadesSigner
 import be.sceau.signing.SigningCertificates

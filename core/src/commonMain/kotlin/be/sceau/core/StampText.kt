@@ -17,13 +17,18 @@ object StampText {
      * qui ne peut pas scanner le QR. [demo] : le cachet porte alors, en dernière ligne, « DÉMONSTRATION » : le
      * destinataire du PDF, qui ne voit jamais l'écran du signataire, ne doit pas prendre une signature de démonstration
      * pour une vraie. [StampImage] la dessine en couleur d'alerte ; elle est toujours la dernière ligne.
+     *
+     * [declared] : sceau créé sur le site ([SealOrigin.WEB]). Il n'y a pas de signature électronique, donc le cachet
+     * ne dit pas « Signé électroniquement par » mais « Sceau déclaré par », et finit par « Identité non vérifiée »
+     * (même place et même couleur d'alerte que « DÉMONSTRATION ») : celui qui reçoit le document papier ou PDF doit le
+     * savoir sans avoir à scanner le QR.
      */
     fun lines(
         tr: Tr, signerName: String, intent: SignatureIntent, signingTime: String, sealId: String,
-        verificationAddress: String? = null, demo: Boolean = false,
+        verificationAddress: String? = null, demo: Boolean = false, declared: Boolean = false,
     ): List<String> =
         buildList {
-            add(tr(K.STAMP_SIGNED_BY))
+            add(tr(if (declared) K.STAMP_DECLARED_BY else K.STAMP_SIGNED_BY))
             add(signerName)
             add(intent.mentionText(tr))
             intent.reservationType?.let { add(tr(it.stampKey)) }
@@ -31,5 +36,6 @@ object StampText {
             add(tr(K.STAMP_SEAL_ID, sealId))
             verificationAddress?.let { add(tr(K.STAMP_VERIFY_AT, it)) }
             if (demo) add(tr(K.STAMP_DEMO))
+            if (declared) add(tr(K.STAMP_UNVERIFIED))
         }
 }

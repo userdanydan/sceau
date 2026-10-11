@@ -11,5 +11,19 @@
 		-Server
 	}
 	# Le reste des en-têtes de sécurité (CSP, no-referrer, no-store…) est posé par le serveur Sceau lui-même.
+
+	# Taille maximale du corps des requêtes, coupée ici avant d'atteindre Java (413 au-delà). Sans elle, un anonyme
+	# pouvait envoyer à `POST /api/seals` un JSON sans fin, que Spring lit en entier avant même de contrôler le jeton :
+	# mémoire du serveur épuisée. Seul le dépôt d'un PDF sur /verifier a besoin de place : 21 Mo, la limite que le
+	# serveur applique déjà (application.yaml, multipart). Tout le reste, dont la publication d'un sceau (quelques
+	# centaines d'octets de JSON), tient largement dans 64 Ko.
+	request_body {
+		max_size 21MB
+	}
+	@notUpload not path /verifier
+	request_body @notUpload {
+		max_size 64KB
+	}
+
 	reverse_proxy server:8080
 }

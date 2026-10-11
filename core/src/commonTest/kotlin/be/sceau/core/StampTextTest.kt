@@ -37,4 +37,12 @@ class StampTextTest {
         val lines = StampText.lines(Tr("fr"), "Jean Dupont", SignatureIntent(Mention.AGREED), "7 oct. 2026", "E4X10T4QZXSV", verificationAddress = "sceau.be/v/e4x10t4qzxsv")
         assertEquals("Vérifier : sceau.be/v/e4x10t4qzxsv", lines.last())
     }
+
+    @Test
+    fun `un sceau créé en ligne est « déclaré » et se termine par « Identité non vérifiée »`() {
+        val lines = StampText.lines(Tr("fr"), "Jean Dupont", SignatureIntent(Mention.AGREED), "8 oct. 2026", "E4X10T4QZXSV", declared = true)
+        assertEquals("Sceau déclaré par", lines.first())
+        assertEquals("Identité non vérifiée", lines.last())
+        assertTrue(lines.none { "électroniquement" in it })
+    }
 }

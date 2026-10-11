@@ -1,5 +1,6 @@
 package be.sceau.desktop
 
+import be.sceau.stamp.TestPdfs
 import be.sceau.core.Mention
 import be.sceau.core.ReservationType
 import be.sceau.core.i18n.K

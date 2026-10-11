@@ -55,6 +55,7 @@ kotlin {
         jvmMain.dependencies {
             implementation(project(":core"))
             implementation(project(":signing"))
+            implementation(project(":stamp"))
             implementation(compose.desktop.currentOs)
             implementation(libs.material3)
             implementation(libs.coroutines.swing)
@@ -63,6 +64,7 @@ kotlin {
         }
         jvmTest.dependencies {
             implementation(kotlin("test"))
+            implementation(project.dependencies.testFixtures(project(":stamp")))
             implementation(libs.coroutines.test)
         }
     }

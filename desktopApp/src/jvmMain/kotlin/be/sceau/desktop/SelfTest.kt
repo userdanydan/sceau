@@ -4,7 +4,7 @@ import be.sceau.core.Mention
 import be.sceau.core.Placement
 import be.sceau.core.SignatureIntent
 import be.sceau.core.i18n.Tr
-import be.sceau.desktop.pdf.PdfFiles
+import be.sceau.stamp.PdfFiles
 import be.sceau.signing.DemoKey
 import be.sceau.signing.PadesVerifier
 import org.apache.pdfbox.pdmodel.PDDocument

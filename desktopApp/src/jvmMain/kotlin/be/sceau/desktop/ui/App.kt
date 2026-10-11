@@ -11,6 +11,7 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.input.pointer.pointerHoverIcon
+import be.sceau.core.Retention
 import be.sceau.core.StampScale
 import java.awt.Cursor
 import kotlin.math.roundToInt
@@ -249,13 +250,12 @@ private fun PublicationSection(c: SealController) {
         if (c.hasPublishToken) Hint(c.tr(K.PUBLISH_TOKEN_SAVED))
         Text(c.tr(K.PUBLISH_RETENTION))
         Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-            RETENTION_CHOICES.forEach { m -> Choice(c.retentionMonths == m, c.tr(K.PUBLISH_RETENTION_MONTHS, m)) { c.setRetention(m) } }
+            Retention.CHOICES.forEach { m -> Choice(c.retentionMonths == m, c.tr(K.PUBLISH_RETENTION_MONTHS, m)) { c.setRetention(m) } }
         }
     }
 }
 
 /** Durées proposées : de la lettre (1 mois) au contrat (10 ans, délai de prescription contractuelle). */
-private val RETENTION_CHOICES = listOf(1, 12, 60, 120)
 
 @Composable
 private fun SignatureSection(c: SealController) {

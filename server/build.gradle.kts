@@ -17,6 +17,7 @@ dependencies {
     implementation(platform(libs.spring.boot.bom))
     implementation(project(":core"))
     implementation(project(":signing"))
+    implementation(project(":stamp"))
     implementation("org.springframework.boot:spring-boot-starter-webmvc")
     implementation("org.springframework.boot:spring-boot-starter-jdbc")
     implementation("org.springframework.boot:spring-boot-starter-flyway")

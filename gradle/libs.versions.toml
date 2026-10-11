@@ -10,6 +10,8 @@ kover = "0.9.11"
 # utilisée aussi par l'administration belge. Apporte PDFBox 3.0.8 et BouncyCastle 1.85 en transitif.
 dss = "6.5"
 zxing = "3.5.4"
+# PDFBox : la version que DSS 6.5 apporte déjà en transitif ; déclarée ici pour le module stamp, qui ne dépend pas de DSS.
+pdfbox = "3.0.8"
 springBoot = "4.1.1"
 kotlinxHtml = "0.12.0"
 testcontainers = "2.0.5"
@@ -35,6 +37,7 @@ dss-policy-jaxb = { module = "eu.europa.ec.joinup.sd-dss:dss-policy-jaxb", versi
 dss-crl-parser = { module = "eu.europa.ec.joinup.sd-dss:dss-crl-parser-x509crl", version.ref = "dss" }
 zxing-core = { module = "com.google.zxing:core", version.ref = "zxing" }
 zxing-javase = { module = "com.google.zxing:javase", version.ref = "zxing" }
+pdfbox = { module = "org.apache.pdfbox:pdfbox", version.ref = "pdfbox" }
 bouncycastle-pkix = { module = "org.bouncycastle:bcpkix-jdk18on", version.ref = "bouncycastle" }
 
 [plugins]

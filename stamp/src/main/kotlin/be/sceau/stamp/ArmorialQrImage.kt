@@ -1,4 +1,4 @@
-package be.sceau.desktop.seal
+package be.sceau.stamp
 
 import be.sceau.core.ArmorialQr
 import com.google.zxing.qrcode.decoder.ErrorCorrectionLevel

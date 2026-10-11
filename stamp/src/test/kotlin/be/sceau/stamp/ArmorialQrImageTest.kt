@@ -1,8 +1,8 @@
-package be.sceau.desktop.seal
+package be.sceau.stamp
 
 import be.sceau.core.ArmorialQr
-import be.sceau.desktop.cameraLike
-import be.sceau.desktop.decodeQr
+import be.sceau.stamp.cameraLike
+import be.sceau.stamp.decodeQr
 import java.awt.Color
 import java.awt.GradientPaint
 import java.awt.image.BufferedImage

@@ -1,10 +1,9 @@
-package be.sceau.desktop.pdf
+package be.sceau.stamp
 
 import be.sceau.core.Mention
 import be.sceau.core.ReservationType
 import be.sceau.core.SignatureIntent
 import be.sceau.core.i18n.Tr
-import be.sceau.desktop.TestPdfs
 import org.apache.pdfbox.Loader
 import org.apache.pdfbox.text.PDFTextStripper
 import kotlin.test.Test
@@ -64,5 +63,24 @@ class PdfFilesTest {
     @Test
     fun `les caractères que la police PDF ne sait pas imprimer deviennent des points d'interrogation au lieu d'échouer`() {
         assertEquals("Prix 10 € ? œuvre", PdfFiles.sanitize("Prix 10 € 😀 œuvre").replace("??", "?"))
+    }
+
+    @Test
+    fun `l'annexe seule du site a les mêmes pages que celle ajoutée par l'appli`() {
+        val intent = SignatureIntent(Mention.RECEIVED, reservationType = ReservationType.RIGHTS)
+        val annex = PdfFiles.annexPdf(fr, "Jean Dupont", intent)!!
+        Loader.loadPDF(annex).use { doc ->
+            assertEquals(1, doc.numberOfPages)
+            val text = PDFTextStripper().getText(doc)
+            assertTrue("Annexe : réserves du signataire" in text && "Jean Dupont" in text)
+        }
+        Loader.loadPDF(PdfFiles.withAnnex(pdf, fr, "Jean Dupont", intent)).use { doc ->
+            assertEquals(PDFTextStripper().getText(Loader.loadPDF(annex)), PDFTextStripper().apply { startPage = 3 }.getText(doc))
+        }
+    }
+
+    @Test
+    fun `sans réserve le site n'ajoute aucune annexe`() {
+        assertEquals(null, PdfFiles.annexPdf(fr, "Jean Dupont", SignatureIntent(Mention.AGREED)))
     }
 }

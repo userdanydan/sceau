@@ -1,6 +1,6 @@
-package be.sceau.desktop.seal
+package be.sceau.stamp
 
-import be.sceau.desktop.decodeQr
+import be.sceau.stamp.decodeQr
 import kotlin.test.Test
 import kotlin.test.assertEquals
 
@@ -24,7 +24,7 @@ class StampImageTest {
     fun `la ligne DÉMONSTRATION est en rouge d'alerte sur un cachet de démo, jamais sur un vrai`() {
         val qr = ArmorialQrImage.render("HTTPS://SCEAU.EXAMPLE.BE/V/E4X10T4QZXSV", null)
         val lines = listOf("Signé électroniquement par", "Jean Dupont", "Pour accord", "Le 7 oct. 2026", "Sceau E4X10T4QZXSV", "DÉMONSTRATION")
-        assertEquals(true, hasAlertRed(StampImage.render(qr, lines, demo = true)))
-        assertEquals(false, hasAlertRed(StampImage.render(qr, lines, demo = false)))
+        assertEquals(true, hasAlertRed(StampImage.render(qr, lines, alertLastLine = true)))
+        assertEquals(false, hasAlertRed(StampImage.render(qr, lines, alertLastLine = false)))
     }
 }

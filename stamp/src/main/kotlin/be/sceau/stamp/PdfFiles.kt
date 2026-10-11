@@ -1,4 +1,4 @@
-package be.sceau.desktop.pdf
+package be.sceau.stamp
 
 import be.sceau.core.PageSize
 import be.sceau.core.SignatureIntent
@@ -24,6 +24,8 @@ import java.security.MessageDigest
  * Le document remis à la signature doit être définitif : tout ajout après la signature (pages, texte) serait une
  * modification qui casse ou affaiblit la signature. C'est pourquoi l'annexe des réserves est ajoutée ici, *avant*
  * le calcul de l'empreinte et de l'identifiant du sceau.
+ *
+ * Module partagé : l'appli bureau s'en sert avant de signer, le site pour fabriquer l'annexe d'un sceau créé en ligne.
  */
 object PdfFiles {
     /**
@@ -51,30 +53,48 @@ object PdfFiles {
      * rien changerait ses octets et son empreinte).
      *
      * À ne pas utiliser sur un PDF déjà signé : une réécriture complète invaliderait les signatures existantes
-     * ([SealWorkflow] refuse ce cas avant d'appeler cette fonction).
+     * (`SealWorkflow` de l'appli bureau refuse ce cas avant d'appeler cette fonction).
      */
     fun withAnnex(pdf: ByteArray, tr: Tr, signerName: String, intent: SignatureIntent): ByteArray {
-        val type = intent.reservationType ?: return pdf
+        if (intent.reservationType == null) return pdf
         Loader.loadPDF(pdf).use { doc ->
-            val text = intent.reservations.trim().ifEmpty { tr(K.RESERVATION_RIGHTS_FORMULA) }
-            val body = TextLayout.wrap(sanitize(text), TEXT_WIDTH) { width(it, REGULAR, BODY_SIZE) }
-            // Le type et son effet juridique sont écrits en toutes lettres dans l'annexe : l'autre partie doit voir non
-            // seulement la réserve mais ce qu'elle produit (par exemple qu'une contre-offre attend sa contresignature).
-            val introText = listOf(
-                tr(K.ANNEX_INTRO, signerName, intent.mentionText(tr)),
-                tr(K.ANNEX_TYPE, tr(type.labelKey)),
-                tr(K.ANNEX_EFFECT, tr(type.effectKey)),
-            ).joinToString("\n")
-            val intro = TextLayout.wrap(sanitize(introText), TEXT_WIDTH) { width(it, REGULAR, INTRO_SIZE) }
-            // Première page : titre + introduction + ligne vide, puis le corps ; pages suivantes : un titre « suite ».
-            val firstPageBodyLines = LINES_PER_PAGE - intro.size - 2
-            val first = body.take(firstPageBodyLines)
-            val rest = TextLayout.paginate(body.drop(firstPageBodyLines), LINES_PER_PAGE - 1)
-                .filter { it.isNotEmpty() }
-            addPage(doc, sanitize(tr(K.ANNEX_TITLE)), intro, first)
-            rest.forEach { addPage(doc, sanitize(tr(K.ANNEX_CONTINUED)), emptyList(), it) }
+            addAnnexPages(doc, tr, signerName, intent)
             return ByteArrayOutputStream().also { doc.save(it) }.toByteArray()
         }
+    }
+
+    /**
+     * Les mêmes pages d'annexe, seules, dans un PDF à part, ou null sans réserve. Sert au site : il ne reçoit jamais
+     * le document, donc c'est le navigateur qui ajoute ces pages à la fin du PDF de la personne avant d'y poser le
+     * cachet (voir `creer.js` côté serveur). L'annexe est ainsi identique à celle de l'appli bureau.
+     */
+    fun annexPdf(tr: Tr, signerName: String, intent: SignatureIntent): ByteArray? {
+        if (intent.reservationType == null) return null
+        PDDocument().use { doc ->
+            addAnnexPages(doc, tr, signerName, intent)
+            return ByteArrayOutputStream().also { doc.save(it) }.toByteArray()
+        }
+    }
+
+    private fun addAnnexPages(doc: PDDocument, tr: Tr, signerName: String, intent: SignatureIntent) {
+        val type = intent.reservationType ?: return
+        val text = intent.reservations.trim().ifEmpty { tr(K.RESERVATION_RIGHTS_FORMULA) }
+        val body = TextLayout.wrap(sanitize(text), TEXT_WIDTH) { width(it, REGULAR, BODY_SIZE) }
+        // Le type et son effet juridique sont écrits en toutes lettres dans l'annexe : l'autre partie doit voir non
+        // seulement la réserve mais ce qu'elle produit (par exemple qu'une contre-offre attend sa contresignature).
+        val introText = listOf(
+            tr(K.ANNEX_INTRO, signerName, intent.mentionText(tr)),
+            tr(K.ANNEX_TYPE, tr(type.labelKey)),
+            tr(K.ANNEX_EFFECT, tr(type.effectKey)),
+        ).joinToString("\n")
+        val intro = TextLayout.wrap(sanitize(introText), TEXT_WIDTH) { width(it, REGULAR, INTRO_SIZE) }
+        // Première page : titre + introduction + ligne vide, puis le corps ; pages suivantes : un titre « suite ».
+        val firstPageBodyLines = LINES_PER_PAGE - intro.size - 2
+        val first = body.take(firstPageBodyLines)
+        val rest = TextLayout.paginate(body.drop(firstPageBodyLines), LINES_PER_PAGE - 1)
+            .filter { it.isNotEmpty() }
+        addPage(doc, sanitize(tr(K.ANNEX_TITLE)), intro, first)
+        rest.forEach { addPage(doc, sanitize(tr(K.ANNEX_CONTINUED)), emptyList(), it) }
     }
 
     // A4 portrait, marges de 2 cm (56 pt) : l'annexe s'imprime comme le reste d'un document belge courant.

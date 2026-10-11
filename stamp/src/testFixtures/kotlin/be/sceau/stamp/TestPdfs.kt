@@ -1,4 +1,4 @@
-package be.sceau.desktop
+package be.sceau.stamp
 
 import org.apache.pdfbox.pdmodel.PDDocument
 import org.apache.pdfbox.pdmodel.PDPage

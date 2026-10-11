@@ -1,4 +1,4 @@
-package be.sceau.desktop
+package be.sceau.stamp
 
 import com.google.zxing.BinaryBitmap
 import com.google.zxing.DecodeHintType

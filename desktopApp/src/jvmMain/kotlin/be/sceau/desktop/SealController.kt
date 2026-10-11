@@ -18,9 +18,9 @@ import be.sceau.core.StampText
 import be.sceau.core.VerificationUrl
 import be.sceau.core.i18n.K
 import be.sceau.core.i18n.Tr
-import be.sceau.desktop.pdf.PdfFiles
-import be.sceau.desktop.seal.ArmorialQrImage
-import be.sceau.desktop.seal.StampImage
+import be.sceau.stamp.PdfFiles
+import be.sceau.stamp.ArmorialQrImage
+import be.sceau.stamp.StampImage
 import be.sceau.signing.DemoKey
 import be.sceau.signing.EidCard
 import be.sceau.signing.PadesVerifier
@@ -315,7 +315,7 @@ class SealController(
             verificationAddress = VerificationUrl.displayAddress(verificationBase, PREVIEW_SEAL_ID), demo = demo,
         )
         // Aperçu rendu à l'échelle de référence : il est affiché réduit, inutile de le dessiner à 300 dpi en grand.
-        return StampImage.render(qr, lines, demo = demo)
+        return StampImage.render(qr, lines, alertLastLine = demo)
     }
 
     /** Le champ des réserves n'est actif que si la mention en admet. */

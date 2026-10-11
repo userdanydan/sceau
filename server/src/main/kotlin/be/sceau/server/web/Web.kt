@@ -18,6 +18,7 @@ import jakarta.servlet.http.HttpServletResponse
 import kotlinx.html.*
 import kotlinx.html.stream.createHTML
 import kotlinx.serialization.json.Json
+import org.springframework.core.annotation.Order
 import org.springframework.http.HttpStatus
 import org.springframework.http.MediaType
 import org.springframework.http.ResponseEntity
@@ -134,6 +135,8 @@ class Pages(private val service: SealService) {
         val s = found.seal
         return page(t, t(K.WEB_SEAL_TITLE, s.sealId)) {
             if (s.demo) p("warning") { +t(K.WEB_SEAL_DEMO) }
+            // Dit d'abord ce que les lignes suivantes sont : des déclarations, pas des constats de ce site.
+            p { +t(K.WEB_SEAL_DECLARED) }
             dl {
                 dt { +t(K.WEB_SEAL_SIGNED_BY) }; dd { strong { +s.signerName } }
                 dt { +t(K.WEB_SEAL_MENTION) }; dd { +s.mentionText }
@@ -143,10 +146,34 @@ class Pages(private val service: SealService) {
                 }
                 dt { +t(K.WEB_SEAL_DATE) }; dd { +format(Instant.parse(s.signedAt), t) }
             }
-            p { +t(K.WEB_SEAL_DECLARED) }
             p { +t(K.WEB_SEAL_COMPARE) }
             p { a("/verifier") { +t(K.WEB_VERIFY_LINK) } }
             p("muted") { +t(K.WEB_SEAL_KEPT_UNTIL, formatDate(found.expiresAt, t)) }
+        }
+    }
+
+    /**
+     * Notice de confidentialité (RGPD art. 13) : ce que le site traite, pourquoi, sur quelle base, combien de temps,
+     * et à qui s'adresser. Les textes décrivent le fonctionnement réel : toute modification de traitement
+     * (journal, cookie, tiers…) doit s'y refléter et dans docs/rgpd.md. Responsable et contact : [Product], seule source.
+     */
+    @GetMapping("/confidentialite", produces = [MediaType.TEXT_HTML_VALUE])
+    fun privacy(req: HttpServletRequest): String {
+        val t = tr(req)
+        return page(t, t(K.PRIVACY_TITLE)) {
+            p { +t(K.PRIVACY_CONTROLLER, Product.CONTACT_NAME, Product.CONTACT_EMAIL) }
+            listOf(
+                K.PRIVACY_SEAL_TITLE to K.PRIVACY_SEAL_BODY,
+                K.PRIVACY_PDF_TITLE to K.PRIVACY_PDF_BODY,
+                K.PRIVACY_IP_TITLE to K.PRIVACY_IP_BODY,
+                K.PRIVACY_HOST_TITLE to K.PRIVACY_HOST_BODY,
+                K.PRIVACY_RIGHTS_TITLE to K.PRIVACY_RIGHTS_BODY,
+                K.PRIVACY_COMPLAINT_TITLE to K.PRIVACY_COMPLAINT_BODY,
+            ).forEach { (title, body) ->
+                h2 { +t(title) }
+                p { +(if (body == K.PRIVACY_RIGHTS_BODY) t(body, Product.CONTACT_EMAIL) else t(body)) }
+            }
+            p { a("/") { +t(K.WEB_BACK_HOME) } }
         }
     }
 
@@ -186,6 +213,8 @@ class Pages(private val service: SealService) {
     private fun verifyPage(t: Tr, checks: List<SignatureCheck>?, error: String?): String =
         page(t, t(K.WEB_VERIFY_TITLE), titleTag = (error?.let { t(K.WEB_ERROR_PREFIX) + " " } ?: "") + t(K.WEB_VERIFY_TITLE)) {
             p { +t(K.WEB_VERIFY_INTRO) }
+            // Limite de la portée : intégrité seulement, ni identité garantie ni validation eIDAS.
+            p("muted") { +t(K.WEB_VERIFY_SCOPE) }
             // Erreur avant le formulaire (le lecteur d'écran la rencontre d'abord) et reliée au champ fautif.
             error?.let { p("error") { id = "verify-error"; attributes["role"] = "alert"; +it } }
             form(action = "/verifier", method = FormMethod.post, encType = FormEncType.multipartFormData) {
@@ -245,7 +274,7 @@ class Pages(private val service: SealService) {
                     }
                     p { +t(K.WEB_FOOTER_SCOPE) }
                     p { +t(K.WEB_FOOTER_COMPLIANCE, Conformity.MODEL, Conformity.CHECK_DATE, Conformity.RGPD_OPEN_HIGH + Conformity.RGPD_OPEN_MEDIUM + Conformity.RGPD_OPEN_MINOR) }
-                    p { +t(K.WEB_PRIVACY) }
+                    p { +t(K.WEB_PRIVACY); +" "; a("/confidentialite") { +t(K.WEB_PRIVACY_LINK) } }
                 }
             }
         }
@@ -270,6 +299,7 @@ class Pages(private val service: SealService) {
  *  - Permissions-Policy : le site n'a besoin ni de caméra, ni de micro, ni de localisation.
  */
 @Component
+@Order(10)
 class SecurityHeaders : OncePerRequestFilter() {
     override fun doFilterInternal(req: HttpServletRequest, res: HttpServletResponse, chain: FilterChain) {
         res.setHeader("Content-Security-Policy", "default-src 'none'; style-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'")
