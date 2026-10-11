@@ -40,6 +40,9 @@ echo "2/4 Envoi de l'image…"
 docker save "sceau-server:$TAG" | gzip -1 | $SSH 'gunzip | sudo docker load -q'
 
 echo "3/4 Configuration…"
+# rsync ne crée pas les dossiers parents de la destination, et setup-vm.sh ne crée que /opt/sceau : sans ce mkdir,
+# le tout premier déploiement échouait ici (« mkdir /opt/sceau/deploy/oracle failed »).
+$SSH 'mkdir -p /opt/sceau/deploy/oracle /opt/sceau/scripts'
 rsync -az -e "ssh -i $KEY" deploy/oracle/compose.yaml deploy/oracle/Caddyfile "$REMOTE:/opt/sceau/deploy/oracle/"
 rsync -az -e "ssh -i $KEY" scripts/init-env.sh "$REMOTE:/opt/sceau/scripts/"
 
