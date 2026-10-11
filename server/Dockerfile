@@ -1,4 +1,4 @@
-# Site de vérification Sceau. Construit depuis la racine du dépôt (le serveur réutilise :core et :signing) :
+# Site de vérification Sceau. Construit depuis la racine du dépôt (le serveur réutilise :core, :signing et :stamp) :
 #   docker compose build      (voir docker-compose.yml)
 # Multi-étapes : l'image finale ne contient qu'un JRE et le jar, sans sources ni outils de build.
 
@@ -9,6 +9,7 @@ COPY gradle ./gradle
 COPY i18n ./i18n
 COPY core ./core
 COPY signing ./signing
+COPY stamp ./stamp
 COPY server ./server
 # desktopApp est déclaré dans settings.gradle.kts : un script vide suffit, rien n'en est compilé ici.
 RUN mkdir -p desktopApp && echo "" > desktopApp/build.gradle.kts

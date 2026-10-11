@@ -36,19 +36,19 @@ class SealPublisherTest {
 
     @Test
     fun `la publication n'envoie aucun identifiant de compte, seulement ce que le cachet montre et le code de retrait`() {
-        assertEquals(SealPublisher.Outcome.OK, SealPublisher().publish(base, seal, 12, code))
+        assertEquals(SealPublisher.Outcome.OK, SealPublisher().publish(base, seal, 12, code, "ABCDEFGHJKMNPQRS"))
         assertEquals(null, lastAuth, "publication ouverte : pas d'en-tête Authorization")
         assertTrue("\"signerName\":\"Jean Dupont\"" in lastBody && "\"retentionMonths\":12" in lastBody)
-        assertTrue("\"withdrawalCode\":\"$code\"" in lastBody)
+        assertTrue("\"withdrawalCode\":\"$code\"" in lastBody && "\"accessKey\":\"ABCDEFGHJKMNPQRS\"" in lastBody)
         assertFalse("reservations\"" in lastBody || "documentName" in lastBody, "ni texte de réserve ni nom de fichier")
     }
 
     @Test
     fun `les refus du serveur et son absence sont distingués`() {
         status = 403; assertEquals(SealPublisher.Outcome.FORBIDDEN, SealPublisher().withdraw(base, "E4X10T4QZXSV", code))
-        status = 409; assertEquals(SealPublisher.Outcome.ALREADY_PUBLISHED, SealPublisher().publish(base, seal, 12, code))
-        status = 400; assertEquals(SealPublisher.Outcome.REJECTED, SealPublisher().publish(base, seal, 12, code))
-        assertEquals(SealPublisher.Outcome.UNREACHABLE, SealPublisher().publish("http://127.0.0.1:1", seal, 12, code))
+        status = 409; assertEquals(SealPublisher.Outcome.ALREADY_PUBLISHED, SealPublisher().publish(base, seal, 12, code, "ABCDEFGHJKMNPQRS"))
+        status = 400; assertEquals(SealPublisher.Outcome.REJECTED, SealPublisher().publish(base, seal, 12, code, "ABCDEFGHJKMNPQRS"))
+        assertEquals(SealPublisher.Outcome.UNREACHABLE, SealPublisher().publish("http://127.0.0.1:1", seal, 12, code, "ABCDEFGHJKMNPQRS"))
     }
 
     @Test

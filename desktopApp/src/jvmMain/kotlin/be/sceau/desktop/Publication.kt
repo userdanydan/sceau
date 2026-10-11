@@ -14,9 +14,10 @@ import java.time.Duration
 /**
  * Publication d'un sceau sur la page de vérification, et son retrait.
  *
- * Ce qui part sur le réseau est exactement [PublishedSeal] (ce que le cachet montre déjà) plus le code de retrait de
- * ce sceau. Il n'y a ni compte ni jeton : n'importe quelle copie de l'appli publie (décision du 2026-10-11), et seul
- * le détenteur du code peut ensuite retirer le sceau. Le serveur chiffre le sceau, ne garde qu'une empreinte du code
+ * Ce qui part sur le réseau est exactement [PublishedSeal] (ce que le cachet montre déjà), le code de retrait de
+ * ce sceau, et sa clé d'accès (avec laquelle le serveur chiffre la page avant de l'oublier). Il n'y a ni compte ni
+ * jeton : n'importe quelle copie de l'appli publie (décision du 2026-10-11), et seul le détenteur du code peut
+ * ensuite retirer le sceau. Le serveur chiffre le sceau, ne garde qu'une empreinte du code
  * et efface tout à l'échéance choisie ; le signataire peut le retirer plus tôt ([withdraw]).
  */
 open class SealPublisher(
@@ -25,8 +26,8 @@ open class SealPublisher(
     /** FORBIDDEN : le serveur ne reconnaît pas le code de retrait (sceau publié depuis une autre installation). */
     enum class Outcome { OK, FORBIDDEN, ALREADY_PUBLISHED, REJECTED, UNREACHABLE }
 
-    open fun publish(baseUrl: String, seal: PublishedSeal, retentionMonths: Int, withdrawalCode: String): Outcome = call {
-        val body = JSON.encodeToString(PublishRequest.serializer(), PublishRequest(seal, retentionMonths, withdrawalCode))
+    open fun publish(baseUrl: String, seal: PublishedSeal, retentionMonths: Int, withdrawalCode: String, accessKey: String): Outcome = call {
+        val body = JSON.encodeToString(PublishRequest.serializer(), PublishRequest(seal, retentionMonths, withdrawalCode, accessKey))
         request(baseUrl, "/api/seals").header("Content-Type", "application/json")
             .POST(HttpRequest.BodyPublishers.ofString(body)).build()
     }

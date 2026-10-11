@@ -33,4 +33,10 @@ class SigningErrorsTest {
         assertEquals(K.PROBLEM_STAMP_OVERLAPS, SigningErrors.messageKey(SealWorkflow.Refused(K.PROBLEM_STAMP_OVERLAPS)))
         assertEquals(K.ERROR_UNEXPECTED, SigningErrors.messageKey(IllegalStateException("boom")))
     }
+
+    @Test
+    fun `un service d'horodatage injoignable est dit tel quel, sans parler de la carte`() {
+        val e = RuntimeException("Unable to process POST call for url [http://tsa.belgium.be/connect]", java.net.ConnectException("Connection refused"))
+        assertEquals(K.ERROR_TIMESTAMP_UNAVAILABLE, SigningErrors.messageKey(e))
+    }
 }

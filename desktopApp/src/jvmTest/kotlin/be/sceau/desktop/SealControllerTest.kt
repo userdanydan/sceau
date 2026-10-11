@@ -34,7 +34,7 @@ class SealControllerTest {
         val published = mutableListOf<String>()
         val withdrawn = mutableListOf<Pair<String, String>>()
         var publishOutcome = Outcome.OK
-        override fun publish(baseUrl: String, seal: be.sceau.core.PublishedSeal, retentionMonths: Int, withdrawalCode: String) =
+        override fun publish(baseUrl: String, seal: be.sceau.core.PublishedSeal, retentionMonths: Int, withdrawalCode: String, accessKey: String) =
             publishOutcome.also { if (it == Outcome.OK) published += seal.sealId }
         override fun withdraw(baseUrl: String, sealId: String, withdrawalCode: String) = Outcome.OK.also { withdrawn += sealId to withdrawalCode }
     }

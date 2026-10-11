@@ -1,7 +1,6 @@
 package be.sceau.server.web
 
 import be.sceau.core.i18n.K
-import be.sceau.core.i18n.Tr
 import jakarta.servlet.FilterChain
 import jakarta.servlet.http.HttpServletRequest
 import jakarta.servlet.http.HttpServletResponse
@@ -82,7 +81,7 @@ enum class RateLimitRule(val limit: Int, val window: Duration) {
 
 /**
  * Applique [RateLimitRule] avant tout contrôleur. Réponse refusée : 429 avec `Retry-After` (secondes) et une phrase
- * courte dans la langue d'`Accept-Language`, en texte brut.
+ * courte dans la langue de la requête (`?lang=` ou `Accept-Language`), en texte brut.
  *
  * **Adresse du client.** On lit `getRemoteAddr()` et rien d'autre : avec `server.forward-headers-strategy=native`
  * (production, derrière Caddy), Tomcat (`RemoteIpValve`) y a déjà substitué l'adresse issue de `X-Forwarded-For`, et
@@ -99,7 +98,11 @@ enum class RateLimitRule(val limit: Int, val window: Duration) {
  */
 @Component
 @Order(RateLimitFilter.ORDER)
-class RateLimitFilter(clock: Clock) : OncePerRequestFilter() {
+class RateLimitFilter(
+    clock: Clock,
+    private val messages: org.springframework.context.MessageSource,
+    private val locales: org.springframework.web.servlet.LocaleResolver,
+) : OncePerRequestFilter() {
     private val limiters = RateLimitRule.entries.associateWith {
         FixedWindowLimiter(it.limit, it.window, clock)
     }
@@ -112,7 +115,8 @@ class RateLimitFilter(clock: Clock) : OncePerRequestFilter() {
                 res.status = 429
                 res.setHeader("Retry-After", decision.retryAfterSeconds.toString())
                 res.contentType = "text/plain;charset=UTF-8"
-                res.writer.write(Tr.forLocale(req.locale.toLanguageTag())(K.WEB_RATE_LIMITED, decision.retryAfterSeconds))
+                // Même langue que les pages : LocaleResolver et MessageSource de Spring (I18n.kt).
+                res.writer.write(messages.getMessage(K.WEB_RATE_LIMITED, arrayOf(decision.retryAfterSeconds), locales.resolveLocale(req)))
                 return
             }
         }

@@ -106,6 +106,20 @@ class RateLimitIntegrationTest {
     }
 
     @Test
+    fun `la langue se choisit dans le pied de page, sans cookie, et les liens internes la gardent`() {
+        val res = mvc.perform(get("/conditions").param("lang", "nl").header("Accept-Language", "fr").with(from("203.0.113.10")))
+            .andExpect(status().isOk)
+            .andExpect(content().string(containsString("<html lang=\"nl\"")))
+            .andExpect(content().string(containsString("Gebruiksvoorwaarden")))
+            .andExpect(content().string(containsString("href=\"/confidentialite?lang=nl\"")))
+            .andExpect(content().string(containsString("href=\"?lang=fr\"")))
+            .andReturn().response
+        assert(res.getHeader("Set-Cookie") == null) { "aucun cookie pour retenir la langue" }
+        mvc.perform(get("/").header("Accept-Language", "nl-BE")).andExpect(content().string(containsString("<html lang=\"nl\"")))
+        mvc.perform(get("/")).andExpect(content().string(containsString("<html lang=\"fr\"")))
+    }
+
+    @Test
     fun `chaque page renvoie vers la confidentialité depuis son pied de page`() {
         listOf("/", "/verifier", "/V/ZZZZZZZZZZZZ", "/confidentialite").forEach { url ->
             mvc.perform(get(url).header("Accept-Language", "fr").with(from("203.0.113.8")))

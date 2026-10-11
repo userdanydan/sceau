@@ -22,9 +22,13 @@ class PadesTest {
     private val at = Date.from(Instant.parse("2026-10-07T12:05:30Z"))
     private val key = DemoKey(validFrom = Instant.parse("2026-10-06T00:00:00Z"))
 
-    private fun sign(pdf: ByteArray, rect: be.sceau.core.StampRect = Placement.defaultFor(0, letter)) = key.open().use { t ->
+    private fun sign(
+        pdf: ByteArray,
+        rect: be.sceau.core.StampRect = Placement.defaultFor(0, letter),
+        timestamp: eu.europa.esig.dss.spi.x509.tsp.TSPSource? = null,
+    ) = key.open().use { t ->
         val entry = SigningCertificates.chooseSigningEntry(t.keys)
-        PadesSigner.sign(PadesSigner.Request(pdf, t, entry, "Démo Sceau", "Pour accord", png, rect, letter, at))
+        PadesSigner.sign(PadesSigner.Request(pdf, t, entry, "Démo Sceau", "Pour accord", png, rect, letter, at, timestamp))
     }
 
     @Test
@@ -66,6 +70,31 @@ class PadesTest {
     fun `des blancs ajoutés en fin de fichier par un transfert ne passent pas pour une modification`() {
         val checks = PadesVerifier.verify(sign(blank) + "\r\n\n".encodeToByteArray())
         assertFalse(PadesVerifier.modifiedAfterLastSignature(checks))
+    }
+
+    @Test
+    fun `avec une autorité d'horodatage reconnue, la date certifiée est celle de l'autorité, pas celle de l'ordinateur`() {
+        val certified = Date.from(Instant.parse("2026-10-07T12:05:42Z"))
+        val check = PadesVerifier.verify(sign(blank, timestamp = TestTsa.source(certified)), timestampAnchors = listOf(TestTsa.ca)).single()
+        assertTrue(check.intact)
+        assertEquals(certified, check.timestampTime)
+        assertEquals(TestTsa.NAME, check.timestampAuthority)
+        assertTrue(check.timestampCertified)
+    }
+
+    @Test
+    fun `un horodatage fabriqué au nom de BOSA n'est jamais dit certifié`() {
+        val forged = TestTsa.forger(Date.from(Instant.parse("2020-01-01T00:00:00Z")), "QTSP: FPS Policy and Support - BOSA")
+        val check = PadesVerifier.verify(sign(blank, timestamp = forged)).single() // ancres par défaut : la vraie CA de BOSA
+        assertEquals("QTSP: FPS Policy and Support - BOSA", check.timestampAuthority, "le nom prétendu est lu…")
+        assertFalse(check.timestampCertified, "…mais jamais présenté comme certifié")
+    }
+
+    @Test
+    fun `sans autorité d'horodatage, aucune date certifiée n'est prétendue`() {
+        val check = PadesVerifier.verify(sign(blank)).single()
+        assertEquals(null, check.timestampTime)
+        assertEquals(null, check.timestampAuthority)
     }
 
     @Test

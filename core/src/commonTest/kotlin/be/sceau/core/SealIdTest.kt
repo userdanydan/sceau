@@ -33,8 +33,8 @@ class SealIdTest {
 class VerificationUrlTest {
     @Test
     fun `l'URL de vérification est en majuscules pour que le QR utilise le mode alphanumérique dense`() {
-        val url = VerificationUrl.of("https://sceau.example.be/", "E4X10T4QZXSV")
-        assertEquals("HTTPS://SCEAU.EXAMPLE.BE/V/E4X10T4QZXSV", url)
+        val url = VerificationUrl.of("https://sceau.example.be/", "E4X10T4QZXSV", "abcdefghjkmnpqrs")
+        assertEquals("HTTPS://SCEAU.EXAMPLE.BE/V/E4X10T4QZXSV-ABCDEFGHJKMNPQRS", url)
         assertTrue(VerificationUrl.isQrAlphanumeric(url))
     }
 
@@ -78,9 +78,35 @@ class VerificationUrlTest {
     }
 
     @Test
-    fun `l'adresse lisible imprimée sous le QR est sans schéma, en minuscules, et absente si trop longue`() {
-        assertEquals("localhost:8080/v/e4x10t4qzxsv", VerificationUrl.displayAddress("http://localhost:8080/", "E4X10T4QZXSV"))
-        assertEquals("sceau.be/v/e4x10t4qzxsv", VerificationUrl.displayAddress("HTTPS://SCEAU.BE", "E4X10T4QZXSV"))
-        assertNull(VerificationUrl.displayAddress("https://un-site-de-verification-au-nom-tres-long.example.be", "E4X10T4QZXSV"))
+    fun `l'adresse du site imprimée sous le QR est sans schéma, en minuscules, et absente si trop longue`() {
+        assertEquals("localhost:8080", VerificationUrl.displayAddress("http://localhost:8080/"))
+        assertEquals("sceau-dan.duckdns.org", VerificationUrl.displayAddress("HTTPS://SCEAU-DAN.DUCKDNS.ORG"))
+        assertNull(VerificationUrl.displayAddress("https://un-site-de-verification-au-nom-vraiment-tres-long.example.be"))
+    }
+}
+
+/** La clé d'accès (80 bits) et la référence complète, telles que saisies par un humain depuis le cachet. */
+class AccessKeyTest {
+    @Test
+    fun `une clé tirée de 10 octets a 16 caractères sûrs, imprimés en quatre groupes`() {
+        val k = AccessKey.fromRandom(ByteArray(10) { (it * 37).toByte() })
+        assertTrue(AccessKey.isValid(k))
+        assertEquals(16, k.length)
+        assertEquals("ABCD EFGH JKMN PQRS", AccessKey.grouped("ABCDEFGHJKMNPQRS"))
+    }
+
+    @Test
+    fun `la référence saisie tolère espaces, tirets, minuscules et les confusions O-0 et I-L-1`() {
+        assertEquals("E4X10T4QZXSV" to "ABCDEFGHJKMNPQRS", SealRef.parse("e4x1-0t4q zxsv abcd efgh jkmn pqrs"))
+        assertEquals("E4X10T4QZXSV" to "ABCDEFGHJKMNPQRS", SealRef.parse("E4XlOT4QZXSV-ABCDEFGHJKMNPQRS"))
+        assertEquals("E4X10T4QZXSV-ABCDEFGHJKMNPQRS", SealRef.format("E4X10T4QZXSV", "ABCDEFGHJKMNPQRS"))
+    }
+
+    @Test
+    fun `l'identifiant seul, une clé tronquée ou un caractère hors alphabet ne font pas une référence`() {
+        assertNull(SealRef.parse("E4X10T4QZXSV"))
+        assertNull(SealRef.parse("E4X10T4QZXSV-ABCDEFGHJKMNPQR"))
+        assertNull(SealRef.parse("E4X10T4QZXSV-ABCDEFGHJKMNPQRU"))
+        assertNull(SealRef.parse("../../etc/passwd/xxxxxxxxxxxxx"))
     }
 }

@@ -51,6 +51,54 @@ object SealId {
 }
 
 /**
+ * Clé d'accès à la page d'un sceau : 16 caractères en base 32 de Crockford (80 bits), tirés au hasard par l'appli à
+ * chaque signature, et placés avec l'identifiant dans le QR et sur le cachet.
+ *
+ * Pourquoi (exigence de l'éditeur, 2026-10-11) : l'identifiant seul (60 bits) rend une page *difficile* à deviner ;
+ * avec la clé, une page devinée est *illisible*. Le serveur chiffre la page avec une clé dérivée de cette clé d'accès
+ * et ne la garde jamais : sans le QR (ou le cachet) complet, ni un visiteur chanceux, ni quelqu'un qui volerait le
+ * serveur entier (base et clé maîtresse) ne lit la page. 60 + 80 = 140 bits à deviner : hors de portée de tout calcul.
+ *
+ * Ce n'est pas une clé privée : c'est un secret partagé à dessein avec ceux qui ont le document (comme un lien
+ * « toute personne disposant du lien »). La signature, elle, repose sur la clé privée de la carte, qui ne sort jamais.
+ */
+object AccessKey {
+    const val LENGTH = 16
+
+    /** Octets aléatoires à fournir à [fromRandom] : 10 octets = 80 bits, tous utilisés (16 × 5). */
+    const val RANDOM_BYTES = 10
+
+    private val FORM = Regex("^[0-9A-HJKMNP-TV-Z]{$LENGTH}$")
+
+    /** Clé tirée de [random], que l'appelant prend dans un générateur cryptographique (core n'a pas d'aléa). */
+    fun fromRandom(random: ByteArray): String = SealId.base32(random, LENGTH)
+
+    fun isValid(key: String): Boolean = FORM.matches(key)
+
+    /** Lisible et recopiable sur le cachet : quatre groupes de quatre (« ABCD EFGH JKMN PQRS »). */
+    fun grouped(key: String): String = key.chunked(4).joinToString(" ")
+}
+
+/**
+ * Référence complète d'un sceau, celle du QR et de l'URL : `<identifiant>-<clé d'accès>`. Un humain qui la recopie
+ * depuis le cachet peut y mettre des espaces, des tirets ou des minuscules, et confondre O/0 et I/L/1 : [parse] le tolère,
+ * comme [SealId.normalize].
+ */
+object SealRef {
+    fun format(sealId: String, accessKey: String): String = "$sealId-$accessKey"
+
+    /** L'identifiant et la clé d'une référence saisie ou lue dans une URL, ou null si ce n'en est pas une. */
+    fun parse(input: String): Pair<String, String>? {
+        val compact = input.uppercase().filterNot { it == ' ' || it == '-' }
+            .map { when (it) { 'I', 'L' -> '1'; 'O' -> '0'; else -> it } }.joinToString("")
+        if (compact.length != SealId.LENGTH + AccessKey.LENGTH) return null
+        val id = SealId.normalize(compact.take(SealId.LENGTH)) ?: return null
+        val key = compact.drop(SealId.LENGTH).takeIf(AccessKey::isValid) ?: return null
+        return id to key
+    }
+}
+
+/**
  * L'URL mise dans le QR : `<base>/V/<id>`, entièrement en majuscules.
  *
  * Pourquoi en majuscules : un QR en mode *alphanumérique* (0-9, A-Z, espace et `$%*+-./:`) stocke 5,5 bits par
@@ -62,7 +110,9 @@ object SealId {
 object VerificationUrl {
     private const val QR_ALPHANUMERIC = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ $%*+-./:"
 
-    fun of(baseUrl: String, sealId: String): String = (baseUrl.trim().trimEnd('/') + "/V/" + sealId).uppercase()
+    /** `<BASE>/V/<identifiant>-<clé d'accès>` en majuscules : le tiret fait partie de l'alphabet alphanumérique du QR. */
+    fun of(baseUrl: String, sealId: String, accessKey: String): String =
+        (baseUrl.trim().trimEnd('/') + "/V/" + SealRef.format(sealId, accessKey)).uppercase()
 
     /** Une URL de base contenant par exemple `?`, `_` ou `#` forcerait le mode octet et un QR plus dense. */
     fun isQrAlphanumeric(url: String): Boolean = url.all { it in QR_ALPHANUMERIC }
@@ -89,15 +139,12 @@ object VerificationUrl {
     }
 
     /**
-     * Adresse lisible, sans schéma, à imprimer sous forme de texte (alternative au QR pour qui ne peut pas le
-     * scanner) : `hôte/v/<id>` en minuscules, que le serveur accepte (il route `/V/` et `/v/`). Null si elle dépasse
-     * [MAX_DISPLAY_CHARS] : elle ne tiendrait pas à côté du QR sans devenir minuscule, l'identifiant seul suffit alors
-     * (le site propose un champ pour le saisir).
+     * Adresse du site à imprimer sur le cachet, sans schéma (`hôte`), pour qui ne peut pas scanner le QR : il y saisit
+     * la référence imprimée juste au-dessus. Null si elle dépasse [MAX_DISPLAY_CHARS] (elle ne tiendrait pas à côté du
+     * QR sans devenir minuscule).
      */
-    fun displayAddress(baseUrl: String, sealId: String): String? {
-        val host = baseUrl.trim().trimEnd('/').substringAfter("://")
-        return "$host/v/$sealId".lowercase().takeIf { it.length <= MAX_DISPLAY_CHARS }
-    }
+    fun displayAddress(baseUrl: String): String? =
+        baseUrl.trim().trimEnd('/').substringAfter("://").lowercase().takeIf { it.isNotEmpty() && it.length <= MAX_DISPLAY_CHARS }
 
     /** Largeur du texte du cachet à sa taille minimale lisible (~48 caractères) moins une marge de sécurité. */
     const val MAX_DISPLAY_CHARS = 40

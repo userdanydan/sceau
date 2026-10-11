@@ -13,6 +13,7 @@ import eu.europa.esig.dss.pades.SignatureFieldParameters
 import eu.europa.esig.dss.pades.SignatureImageParameters
 import eu.europa.esig.dss.pades.signature.PAdESService
 import eu.europa.esig.dss.spi.validation.CommonCertificateVerifier
+import eu.europa.esig.dss.spi.x509.tsp.TSPSource
 import eu.europa.esig.dss.token.DSSPrivateKeyEntry
 import eu.europa.esig.dss.token.SignatureTokenConnection
 import eu.europa.esig.dss.validation.SignedDocumentValidator
@@ -22,9 +23,14 @@ import java.util.Date
  * Signature PAdES du PDF (ETSI EN 319 142), le format qui donne en pratique son effet juridique à la signature
  * eID : Adobe Reader, le validateur EU DSS et les administrations belges savent tous le vérifier.
  *
- * Niveau B-B (de base) : signature + certificat de signature. Limite connue : l'heure de signature est l'horloge
- * de l'ordinateur, pas un horodatage de confiance ; le niveau B-T (avec une autorité d'horodatage) est l'étape
- * suivante pour une preuve à long terme.
+ * Deux niveaux, selon [Request.timestamp] :
+ *  - **B-T** (avec horodatage) : après la signature, une autorité d'horodatage (pour l'appli : le service qualifié
+ *    de l'État belge, voir `QualifiedTimestamp` dans desktopApp) signe à son tour l'empreinte de la signature avec
+ *    sa propre date et heure. La date de signature ne dépend plus de l'horloge de l'ordinateur et ne peut plus être
+ *    contestée : la signature existait au plus tard à cet instant. Ce qui part chez l'autorité : une empreinte, rien
+ *    d'autre (ni le document, ni le nom).
+ *  - **B-B** (sans horodatage) : signature + certificat seulement, la date est celle de l'ordinateur. Réservé à la
+ *    clé de démonstration et aux tests, qui n'ont pas à solliciter un service public.
  *
  * Appelé par `SealWorkflow` (appli bureau) ; la vérification ([PadesVerifier]) sert aussi au serveur.
  */
@@ -44,12 +50,14 @@ object PadesSigner {
         val page: PageSize,
         /** Même instant que celui imprimé sur le tampon : la date visible et la date signée ne diffèrent jamais. */
         val signingDate: Date,
+        /** Autorité d'horodatage : présente = niveau B-T ; absente = B-B (voir l'en-tête). */
+        val timestamp: TSPSource? = null,
     )
 
     /** Signe et renvoie le PDF signé. Effet de bord : une opération de signature sur le jeton (la carte demande le PIN). */
     fun sign(r: Request): ByteArray {
         val params = PAdESSignatureParameters().apply {
-            signatureLevel = SignatureLevel.PAdES_BASELINE_B
+            signatureLevel = if (r.timestamp != null) SignatureLevel.PAdES_BASELINE_T else SignatureLevel.PAdES_BASELINE_B
             digestAlgorithm = DIGEST
             signingCertificate = r.key.certificate
             certificateChain = r.key.certificateChain.toList()
@@ -69,7 +77,7 @@ object PadesSigner {
                 }
             }
         }
-        val service = PAdESService(CommonCertificateVerifier())
+        val service = PAdESService(CommonCertificateVerifier()).apply { r.timestamp?.let { setTspSource(it) } }
         val document = InMemoryDocument(r.pdf, "document.pdf", MimeTypeEnum.PDF)
         val toBeSigned = service.getDataToSign(document, params)
         // La seule étape qui touche la carte : l'empreinte est signée dans la puce, la clé n'en sort jamais.
@@ -112,6 +120,18 @@ data class SignatureCheck(
      * du fichier ; voir [PadesVerifier.modifiedAfterLastSignature].
      */
     val coversWholeDocument: Boolean = true,
+    /**
+     * Horodatage de la signature (niveau B-T), s'il y en a un et que son empreinte correspond : l'instant certifié
+     * par l'autorité, et le nom de celle-ci tel qu'inscrit dans son certificat. Comme pour le signataire, ce nom
+     * n'est pas rattaché ici à une liste de confiance (vérification hors ligne).
+     */
+    val timestampTime: Date? = null,
+    val timestampAuthority: String? = null,
+    /**
+     * L'horodatage est-il signé par une autorité épinglée ([TimestampTrust]) ? Seul ce booléen autorise à dire la date
+     * « certifiée » ; sinon elle n'est que « déclarée » par celui qui a fabriqué le jeton (voir core `TimestampDisplay`).
+     */
+    val timestampCertified: Boolean = false,
 ) {
     /**
      * Le certificat est-il vérifié jusqu'à une autorité reconnue ? Un seul endroit décide : l'appli et le site
@@ -144,10 +164,16 @@ object PadesVerifier {
      */
     fun offlineVerifier(): CommonCertificateVerifier = CommonCertificateVerifier().apply { aiaSource = null }
 
-    /** Vérifie les signatures du PDF : intégrité, nom inscrit dans le certificat, date, mention. Aucun accès réseau. */
-    fun verify(pdf: ByteArray): List<SignatureCheck> {
+    /**
+     * Vérifie les signatures du PDF : intégrité, nom inscrit dans le certificat, date, mention, horodatage. Aucun accès
+     * réseau. [timestampAnchors] : autorités d'horodatage reconnues (BOSA ; une autorité de test dans les tests).
+     */
+    fun verify(pdf: ByteArray, timestampAnchors: List<java.security.cert.X509Certificate> = TimestampTrust.BOSA): List<SignatureCheck> {
         val validator = SignedDocumentValidator.fromDocument(InMemoryDocument(pdf, "document.pdf", MimeTypeEnum.PDF))
         validator.setCertificateVerifier(offlineVerifier())
+        // Garder les octets des jetons d'horodatage dans le rapport : sans eux, TimestampTrust n'aurait rien à vérifier
+        // (et refuserait aussi un vrai horodatage de BOSA).
+        validator.setTokenExtractionStrategy(eu.europa.esig.dss.enumerations.TokenExtractionStrategy.EXTRACT_TIMESTAMPS_ONLY)
         val reports = validator.validateDocument()
         val end = significantLength(pdf)
         return reports.diagnosticData.signatures.map { sig ->
@@ -161,6 +187,11 @@ object PadesVerifier {
                 reason = sig.pdfRevision?.reason,
                 indication = reports.simpleReport.getIndication(sig.id).name,
                 coversWholeDocument = revision?.signatureByteRange?.let { coveredEnd(it) >= end } ?: false,
+                timestampTime = signatureTimestamp(sig)?.productionTime,
+                // L'organisation (« QTSP: FPS Policy and Support - BOSA ») parle plus au lecteur que le nom de l'unité
+                // technique qui a signé l'horodatage (« Timestamp Unit 202302 »).
+                timestampAuthority = signatureTimestamp(sig)?.signingCertificate?.let { it.organizationName ?: it.commonName },
+                timestampCertified = signatureTimestamp(sig)?.binaries?.let { TimestampTrust.isCertified(it, timestampAnchors) } ?: false,
             )
         }
     }
@@ -171,6 +202,10 @@ object PadesVerifier {
      * « intacte », mais ce qu'on lit à l'écran n'est plus ce qui a été signé. Faux pour un document sans signature.
      */
     fun modifiedAfterLastSignature(checks: List<SignatureCheck>): Boolean = checks.isNotEmpty() && checks.none { it.coversWholeDocument }
+
+    /** Premier horodatage de la signature dont l'empreinte correspond (un horodatage altéré n'est pas montré). */
+    private fun signatureTimestamp(sig: eu.europa.esig.dss.diagnostic.SignatureWrapper) =
+        sig.timestampList.firstOrNull { it.type.isContentTimestamp.not() && it.isMessageImprintDataFound && it.isMessageImprintDataIntact }
 
     /** Fin de la plage signée `[début1, longueur1, début2, longueur2]` : début2 + longueur2. */
     private fun coveredEnd(byteRange: List<java.math.BigInteger>): Long =

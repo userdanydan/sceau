@@ -33,6 +33,9 @@ object SelfTest {
         val check = PadesVerifier.verify(out.signedPdf).single()
         check(check.intact) { "signature not intact" }
         check(!check.trusted) { "demo certificate must never be presented as recognised" }
+        // Le client d'horodatage (DSS + Apache HttpClient) se charge dans le runtime réduit, sans appel réseau :
+        // un module Java manquant se verrait ici plutôt qu'à la première signature avec la carte.
+        QualifiedTimestamp.source()
         dir.deleteRecursively()
         println("SELF-TEST OK: seal ${out.record.sealId}, ${out.signedPdf.size} bytes, signer ${check.signerName}")
         0

@@ -14,7 +14,9 @@ import kotlin.test.assertTrue
 
 /** Chiffrement au repos des sceaux publiés (voir l'en-tête de [SealVault]). */
 class SealVaultTest {
-    private val vault = SealVault(ByteArray(32) { it.toByte() })
+    private val master = ByteArray(32) { it.toByte() }
+    private val vault = SealVault(master)
+    private val key = "ABCDEFGHJKMNPQRS"
     private val seal = PublishedSeal("E4X10T4QZXSV", "Jean Dupont", "Pour accord", null, "2026-10-07T12:05:30Z", demo = false)
     private fun hex(s: String) = HexFormat.of().parseHex(s)
 
@@ -26,25 +28,25 @@ class SealVaultTest {
 
     @Test
     fun `un sceau chiffré se relit avec son identifiant, en minuscules aussi`() {
-        val sealed = vault.seal(seal)
-        assertEquals(seal, vault.open("E4X10T4QZXSV", sealed))
-        assertEquals(seal, vault.open("e4x10t4qzxsv", sealed.copy(lookup = vault.lookup("e4x10t4qzxsv"))))
+        val sealed = vault.seal(seal, key)
+        assertEquals(seal, vault.open("E4X10T4QZXSV", key, sealed))
+        assertEquals(seal, vault.open("e4x10t4qzxsv", key, sealed.copy(lookup = vault.lookup("e4x10t4qzxsv"))))
     }
 
     @Test
     fun `ni le nom ni l'identifiant n'apparaissent dans ce qui est stocké`() {
-        val sealed = vault.seal(seal)
+        val sealed = vault.seal(seal, key)
         val stored = sealed.lookup + String(sealed.ciphertext, Charsets.ISO_8859_1)
         assertFalse("Jean" in stored || "E4X10T4QZXSV" in stored)
     }
 
     @Test
     fun `sans le bon identifiant ou avec une donnée altérée, rien ne se déchiffre`() {
-        val sealed = vault.seal(seal)
-        assertNull(vault.open("AAAAAAAAAAAA", sealed))
+        val sealed = vault.seal(seal, key)
+        assertNull(vault.open("AAAAAAAAAAAA", key, sealed))
         val tampered = sealed.ciphertext.copyOf().also { it[0] = (it[0].toInt() xor 1).toByte() }
-        assertNull(vault.open("E4X10T4QZXSV", sealed.copy(ciphertext = tampered)))
-        assertNull(vault.open("E4X10T4QZXSV", sealed.copy(lookup = vault.lookup("AAAAAAAAAAAA"))), "ligne déplacée")
+        assertNull(vault.open("E4X10T4QZXSV", key, sealed.copy(ciphertext = tampered)))
+        assertNull(vault.open("E4X10T4QZXSV", key, sealed.copy(lookup = vault.lookup("AAAAAAAAAAAA"))), "ligne déplacée")
     }
 
     @Test
@@ -59,8 +61,15 @@ class SealVaultTest {
     }
 
     @Test
+    fun `sans la clé d'accès du sceau, même avec la clé maîtresse et le bon identifiant, rien ne se déchiffre`() {
+        val sealed = vault.seal(seal, key)
+        assertNull(vault.open("E4X10T4QZXSV", "ABCDEFGHJKMNPQRT", sealed))
+        assertNull(SealVault(master).open("E4X10T4QZXSV", "0000000000000000", sealed))
+    }
+
+    @Test
     fun `chaque chiffrement tire un nonce neuf`() {
-        assertNotEquals(vault.seal(seal).nonce.toList(), vault.seal(seal).nonce.toList())
+        assertNotEquals(vault.seal(seal, key).nonce.toList(), vault.seal(seal, key).nonce.toList())
     }
 
     @Test

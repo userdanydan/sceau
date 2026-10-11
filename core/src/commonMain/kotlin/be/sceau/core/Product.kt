@@ -45,22 +45,36 @@ object Product {
  * C'est un contrôle automatisé par IA : ni une certification, ni un audit, ni un test d'intrusion.
  */
 object Conformity {
-    /** Date et modèle du dernier passage réel des sous-agents `rgpd` et `securite` (les deux le 2026-10-11). */
+    /**
+     * Date et modèles du dernier passage réel des sous-agents (2026-10-11, version 1.1.0) : `rgpd` sur Sonnet 5.5,
+     * `securite` sur Opus 5.5 (conception cryptographique à juger).
+     */
     const val CHECK_DATE = "2026-10-11"
-    const val MODEL = "Claude Sonnet 5.5 (claude-sonnet-5-5)"
+    const val MODEL = "Claude Sonnet 5.5 (claude-sonnet-5-5) · Claude Opus 5.5 (claude-opus-5-5)"
 
     /** Constats RGPD encore ouverts (docs/rgpd.md) : élevé, moyen (« important »), mineur. */
     const val RGPD_OPEN_HIGH = 0
-    const val RGPD_OPEN_MEDIUM = 4
-    const val RGPD_OPEN_MINOR = 6
+    const val RGPD_OPEN_MEDIUM = 5
+    const val RGPD_OPEN_MINOR = 9
 
     /** Constats de sécurité (OWASP) encore ouverts (docs/securite.md) : critique, élevé, moyen, mineur. */
     const val SECURITY_OPEN_CRITICAL = 0
     const val SECURITY_OPEN_HIGH = 1
     const val SECURITY_OPEN_MEDIUM = 8
-    const val SECURITY_OPEN_MINOR = 6
+    const val SECURITY_OPEN_MINOR = 7
 }
 
+
+/**
+ * Ce qu'on a le droit de dire de la date d'un horodatage : « certifiée par … » seulement si la vérification l'établit
+ * (jeton signé par une autorité épinglée, voir `TimestampTrust` dans signing) ; sinon « déclarée par … (non vérifiée) ».
+ * Un seul endroit décide, pour l'appli comme pour le site : un jeton fabriqué au nom de BOSA ne doit jamais s'afficher
+ * comme certifié.
+ */
+object TimestampDisplay {
+    fun messageKey(certified: Boolean): String =
+        if (certified) be.sceau.core.i18n.K.VERIFY_TIMESTAMP else be.sceau.core.i18n.K.VERIFY_TIMESTAMP_UNVERIFIED
+}
 
 /**
  * Quel texte afficher pour le certificat d'une signature (appli et site, une seule règle).

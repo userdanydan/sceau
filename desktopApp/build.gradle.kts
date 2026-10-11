@@ -15,7 +15,7 @@ plugins {
  * version : changer ce numéro, committer, puis poser le tag `v<numéro>` ; le pipeline de publication refuse un tag
  * qui ne correspond pas (.github/workflows/release.yml).
  */
-val appVersion = "1.0.0"
+val appVersion = "1.1.0"
 
 val generatedBuildInfo = layout.buildDirectory.dir("generated/buildinfo/kotlin")
 val generateBuildInfo by tasks.registering {
@@ -84,6 +84,8 @@ kotlin {
             implementation(compose.desktop.currentOs)
             implementation(libs.material3)
             implementation(libs.coroutines.swing)
+            // Client d'horodatage (OnlineTSPSource, HTTP) : seulement l'appli en a besoin, le serveur ne signe pas.
+            implementation(libs.dss.service)
             implementation(libs.zxing.core)
             implementation(libs.zxing.javase)
         }

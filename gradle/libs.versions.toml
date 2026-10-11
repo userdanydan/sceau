@@ -34,6 +34,7 @@ dss-utils-apache = { module = "eu.europa.ec.joinup.sd-dss:dss-utils-apache-commo
 dss-cms-object = { module = "eu.europa.ec.joinup.sd-dss:dss-cms-object", version.ref = "dss" }
 # Politique de validation par défaut (constraint.xml) utilisée par la vérification de signature.
 dss-policy-jaxb = { module = "eu.europa.ec.joinup.sd-dss:dss-policy-jaxb", version.ref = "dss" }
+dss-service = { module = "eu.europa.ec.joinup.sd-dss:dss-service", version.ref = "dss" }
 dss-crl-parser = { module = "eu.europa.ec.joinup.sd-dss:dss-crl-parser-x509crl", version.ref = "dss" }
 zxing-core = { module = "com.google.zxing:core", version.ref = "zxing" }
 zxing-javase = { module = "com.google.zxing:javase", version.ref = "zxing" }

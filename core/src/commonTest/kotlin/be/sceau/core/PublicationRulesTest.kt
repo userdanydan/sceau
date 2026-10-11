@@ -8,7 +8,8 @@ import kotlin.test.assertTrue
 class PublicationRulesTest {
     private val code = "0123456789ABCDEFGHJKMNPQRS"
     private val seal = PublishedSeal("E4X10T4QZXSV", "Jean Dupont", "Pour accord", null, "2026-10-11T10:00:00Z", demo = false)
-    private fun request(s: PublishedSeal = seal, months: Int = 12, withdrawal: String = code) = PublishRequest(s, months, withdrawal)
+    private fun request(s: PublishedSeal = seal, months: Int = 12, withdrawal: String = code, key: String = "ABCDEFGHJKMNPQRS") =
+        PublishRequest(s, months, withdrawal, key)
 
     @Test
     fun `une demande ordinaire est acceptée`() {
@@ -51,6 +52,12 @@ class PublicationRulesTest {
     fun `l'empreinte du document est un SHA-256 ou rien, jamais un champ libre`() {
         assertTrue(PublicationRules.isAcceptable(request(seal.copy(documentSha256 = "a".repeat(64)))))
         assertFalse(PublicationRules.isAcceptable(request(seal.copy(documentSha256 = "x".repeat(60_000)))))
+    }
+
+    @Test
+    fun `sans clé d'accès valable, la page ne pourrait être chiffrée pour ses seuls lecteurs, donc refusé`() {
+        assertFalse(PublicationRules.isAcceptable(request(key = "")))
+        assertFalse(PublicationRules.isAcceptable(request(key = "ABCDEFGHJKMNPQR")))
     }
 
     @Test

@@ -22,6 +22,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
+import kotlin.test.assertNotEquals
 import kotlin.test.assertTrue
 
 /**
@@ -71,10 +72,14 @@ class SealWorkflowTest {
     }
 
     @Test
-    fun `le QR du tampon mène à l'URL de vérification de ce sceau`() {
+    fun `le QR du tampon mène à la page de ce sceau, avec sa clé d'accès tirée au hasard`() {
         val out = workflow.sign(input(TestPdfs.contract(), SignatureIntent(Mention.READ_AND_APPROVED)), key)
-        assertEquals("HTTPS://SCEAU.EXAMPLE.BE/V/${out.record.sealId}", decodeQr(out.stamp))
+        assertTrue(be.sceau.core.AccessKey.isValid(out.accessKey))
+        assertEquals("HTTPS://SCEAU.EXAMPLE.BE/V/${out.record.sealId}-${out.accessKey}", decodeQr(out.stamp))
         assertEquals(listOf(out.record), registry.all())
+        val other = workflow.sign(input(TestPdfs.contract(), SignatureIntent(Mention.READ_AND_APPROVED)), key)
+        assertNotEquals(out.accessKey, other.accessKey, "jamais la même clé, même pour le même document")
+        assertFalse(out.accessKey in File(dir, "seals.json").readText(), "la clé d'accès n'est pas gardée au registre")
     }
 
     @Test
@@ -87,7 +92,7 @@ class SealWorkflowTest {
         // où Placement.defaultFor met le tampon : prouve que DSS l'y a placé et qu'il se lit depuis la page.
         val page = be.sceau.stamp.PdfFiles.renderPage(out.signedPdf, 1, dpi = 200f)
         val corner = page.getSubimage(page.width / 2, page.height * 3 / 4, page.width / 2, page.height / 4)
-        assertEquals(out.record.verificationUrl, decodeQr(corner))
+        assertEquals(out.record.verificationUrl + "-" + out.accessKey, decodeQr(corner))
     }
 
     @Test
@@ -155,7 +160,7 @@ class SealWorkflowTest {
         }
         assertEquals(1250, out.stamp.width) // 300 pt à 300 dpi : rendu à la taille réelle, pas étiré
         val page = be.sceau.stamp.PdfFiles.renderPage(out.signedPdf, 1, dpi = 200f)
-        assertEquals(out.record.verificationUrl, decodeQr(page.getSubimage(page.width / 3, page.height * 2 / 3, page.width * 2 / 3, page.height / 3)))
+        assertEquals(out.record.verificationUrl + "-" + out.accessKey, decodeQr(page.getSubimage(page.width / 3, page.height * 2 / 3, page.width * 2 / 3, page.height / 3)))
     }
 
     @Test
@@ -163,7 +168,7 @@ class SealWorkflowTest {
         val rect = Placement.defaultFor(1, a4, scale = be.sceau.core.StampScale.MIN)
         val out = workflow.sign(input(TestPdfs.contract(2), SignatureIntent(Mention.AGREED), rect), key)
         val page = be.sceau.stamp.PdfFiles.renderPage(out.signedPdf, 1, dpi = 300f)
-        assertEquals(out.record.verificationUrl, decodeQr(page.getSubimage(page.width / 2, page.height * 3 / 4, page.width / 2, page.height / 4)))
+        assertEquals(out.record.verificationUrl + "-" + out.accessKey, decodeQr(page.getSubimage(page.width / 2, page.height * 3 / 4, page.width / 2, page.height / 4)))
     }
 
     @Test

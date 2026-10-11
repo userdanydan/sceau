@@ -25,7 +25,7 @@ object StampText {
      */
     fun lines(
         tr: Tr, signerName: String, intent: SignatureIntent, signingTime: String, sealId: String,
-        verificationAddress: String? = null, demo: Boolean = false, declared: Boolean = false,
+        verificationAddress: String? = null, demo: Boolean = false, declared: Boolean = false, accessKey: String? = null,
     ): List<String> =
         buildList {
             add(tr(if (declared) K.STAMP_DECLARED_BY else K.STAMP_SIGNED_BY))
@@ -34,6 +34,8 @@ object StampText {
             intent.reservationType?.let { add(tr(it.stampKey)) }
             add(tr(K.STAMP_DATE, signingTime))
             add(tr(K.STAMP_SEAL_ID, sealId))
+            // Sur le cachet aussi : qui ne peut pas scanner le QR doit pouvoir saisir la référence complète.
+            accessKey?.let { add(tr(K.STAMP_ACCESS_KEY, AccessKey.grouped(it))) }
             verificationAddress?.let { add(tr(K.STAMP_VERIFY_AT, it)) }
             if (demo) add(tr(K.STAMP_DEMO))
             if (declared) add(tr(K.STAMP_UNVERIFIED))

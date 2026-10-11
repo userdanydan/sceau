@@ -14,6 +14,8 @@ import org.hamcrest.Matchers.containsString
 import org.hamcrest.Matchers.not
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
+import kotlin.test.assertNotNull
+import kotlin.test.assertNull
 import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.boot.test.context.SpringBootTest
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc
@@ -55,6 +57,7 @@ class VerificationSiteTest {
 
     private val admin = "Bearer jeton-de-test-suffisamment-long-0123456789"
     private val code = "0123456789ABCDEFGHJKMNPQRS"
+    private val key = "ABCDEFGHJKMNPQRS"
     private val start = java.time.Instant.parse("2026-10-07T12:00:00Z")
     private val seal = PublishedSeal("E4X10T4QZXSV", "Jean Dupont", "Pour accord sous réserve", ReservationType.CLAUSE_REFUSAL, "2026-10-07T12:05:30Z", demo = false)
 
@@ -68,7 +71,7 @@ class VerificationSiteTest {
 
     private fun publish(s: PublishedSeal = seal, months: Int = 12, withdrawal: String = code) =
         mvc.perform(post("/api/seals").contentType(MediaType.APPLICATION_JSON)
-            .content(Json.encodeToString(PublishRequest.serializer(), PublishRequest(s, months, withdrawal))))
+            .content(Json.encodeToString(PublishRequest.serializer(), PublishRequest(s, months, withdrawal, key))))
 
     private fun withdraw(id: String, auth: String?) =
         mvc.perform(delete("/api/seals/$id").apply { if (auth != null) header("Authorization", auth) })
@@ -76,9 +79,9 @@ class VerificationSiteTest {
     @Test
     fun `n'importe quelle copie de l'appli publie sans compte ni jeton, mais jamais sans code de retrait`() {
         publish(withdrawal = "trop-court").andExpect(status().isBadRequest)
-        mvc.perform(get("/V/E4X10T4QZXSV")).andExpect(status().isNotFound)
+        mvc.perform(get("/V/E4X10T4QZXSV-$key")).andExpect(status().isNotFound)
         publish().andExpect(status().isCreated)
-        mvc.perform(get("/V/E4X10T4QZXSV")).andExpect(status().isOk)
+        mvc.perform(get("/V/E4X10T4QZXSV-$key")).andExpect(status().isOk)
     }
 
     @Test
@@ -91,13 +94,13 @@ class VerificationSiteTest {
     @Test
     fun `la page du QR montre le signataire, la mention et le type de réserve, pas son texte`() {
         publish().andExpect(status().isCreated)
-        mvc.perform(get("/V/E4X10T4QZXSV").header("Accept-Language", "fr-BE"))
+        mvc.perform(get("/V/E4X10T4QZXSV-$key").header("Accept-Language", "fr-BE"))
             .andExpect(status().isOk)
             .andExpect(content().string(containsString("Jean Dupont")))
             .andExpect(content().string(containsString("Pour accord sous réserve")))
             .andExpect(content().string(containsString("Refus de clause (contre-offre)")))
             .andExpect(content().string(containsString("conservée jusqu'au 7 octobre 2027")))
-        mvc.perform(get("/v/e4x10t4qzxsv")).andExpect(status().isOk)
+        mvc.perform(get("/v/e4x10t4qzxsv-${key.lowercase()}")).andExpect(status().isOk)
     }
 
     @Test
@@ -110,7 +113,7 @@ class VerificationSiteTest {
     @Test
     fun `les pages publiques ne sont ni mises en cache, ni indexées, ni scriptables`() {
         publish()
-        mvc.perform(get("/V/E4X10T4QZXSV"))
+        mvc.perform(get("/V/E4X10T4QZXSV-$key"))
             .andExpect(header().string("Cache-Control", "no-store"))
             .andExpect(header().string("X-Robots-Tag", "noindex, nofollow"))
             .andExpect(header().string("Referrer-Policy", "no-referrer"))
@@ -122,7 +125,7 @@ class VerificationSiteTest {
         publish().andExpect(status().isCreated)
         publish(seal.copy(signerName = "Usurpateur")).andExpect(status().isConflict)
         publish(seal.copy(sealId = "0123456789AB"), months = 121).andExpect(status().isBadRequest)
-        mvc.perform(get("/V/E4X10T4QZXSV")).andExpect(content().string(not(containsString("Usurpateur"))))
+        mvc.perform(get("/V/E4X10T4QZXSV-$key")).andExpect(content().string(not(containsString("Usurpateur"))))
     }
 
     @Test
@@ -131,9 +134,9 @@ class VerificationSiteTest {
         withdraw("E4X10T4QZXSV", null).andExpect(status().isUnauthorized)
         withdraw("E4X10T4QZXSV", code).andExpect(status().isUnauthorized) // sans le préfixe « Bearer »
         withdraw("E4X10T4QZXSV", "Bearer " + code.replace('0', '1')).andExpect(status().isForbidden)
-        mvc.perform(get("/V/E4X10T4QZXSV")).andExpect(status().isOk)
+        mvc.perform(get("/V/E4X10T4QZXSV-$key")).andExpect(status().isOk)
         withdraw("E4X10T4QZXSV", "Bearer $code").andExpect(status().isNoContent)
-        mvc.perform(get("/V/E4X10T4QZXSV")).andExpect(status().isNotFound)
+        mvc.perform(get("/V/E4X10T4QZXSV-$key")).andExpect(status().isNotFound)
         withdraw("ZZZZZZZZZZZZ", "Bearer $code").andExpect(status().isNoContent)
     }
 
@@ -141,7 +144,7 @@ class VerificationSiteTest {
     fun `l'administrateur retire un sceau abusif sans en connaître le code`() {
         publish()
         withdraw("E4X10T4QZXSV", admin).andExpect(status().isNoContent)
-        mvc.perform(get("/V/E4X10T4QZXSV")).andExpect(status().isNotFound)
+        mvc.perform(get("/V/E4X10T4QZXSV-$key")).andExpect(status().isNotFound)
     }
 
     @Test
@@ -156,7 +159,7 @@ class VerificationSiteTest {
     fun `à l'échéance, le sceau n'est plus montré puis la purge l'efface`() {
         publish(months = 1)
         clock.now = start.plus(Duration.ofDays(32))
-        mvc.perform(get("/V/E4X10T4QZXSV")).andExpect(status().isNotFound)
+        mvc.perform(get("/V/E4X10T4QZXSV-$key")).andExpect(status().isNotFound)
         assertEquals(1, service.purge())
         assertEquals(0L, jdbc.sql("select count(*) from published_seal").query(Long::class.java).single())
     }
@@ -169,7 +172,7 @@ class VerificationSiteTest {
     @Test
     fun `un sceau de démonstration est signalé comme sans valeur de signature qualifiée`() {
         publish(seal.copy(demo = true))
-        mvc.perform(get("/V/E4X10T4QZXSV").header("Accept-Language", "fr"))
+        mvc.perform(get("/V/E4X10T4QZXSV-$key").header("Accept-Language", "fr"))
             .andExpect(content().string(containsString("clé de démonstration")))
             .andExpect(content().string(containsString("aucune valeur de signature qualifiée")))
     }
@@ -197,7 +200,7 @@ class VerificationSiteTest {
     @Test
     fun `la page d'un sceau propose de la signaler par un courriel prérempli au contact unique`() {
         publish()
-        mvc.perform(get("/V/E4X10T4QZXSV").header("Accept-Language", "fr"))
+        mvc.perform(get("/V/E4X10T4QZXSV-$key").header("Accept-Language", "fr"))
             .andExpect(content().string(containsString("href=\"mailto:${be.sceau.core.Product.CONTACT_EMAIL}?subject=Signalement%20du%20sceau%20E4X10T4QZXSV")))
             .andExpect(content().string(containsString("Signaler cette page")))
     }
@@ -238,9 +241,33 @@ class VerificationSiteTest {
     fun `l'accueil propose un champ pour saisir l'identifiant d'un sceau, qui mène à sa page`() {
         mvc.perform(get("/").header("Accept-Language", "fr"))
             .andExpect(content().string(containsString("action=\"/V\"")))
-            .andExpect(content().string(containsString("Identifiant du sceau")))
-        mvc.perform(get("/V").param("id", "e4x1-0t4q zxsv")).andExpect(status().is3xxRedirection)
-            .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.redirectedUrl("/V/E4X10T4QZXSV"))
+            .andExpect(content().string(containsString("Référence du sceau")))
+        mvc.perform(get("/V").param("id", "e4x1-0t4q zxsv abcd efgh jkmn pqrs")).andExpect(status().is3xxRedirection)
+            .andExpect(header().string("Location", "/V/E4X10T4QZXSV-ABCDEFGHJKMNPQRS"))
+        mvc.perform(get("/V").param("id", "E4X10T4QZXSV-ABCDEFGHJKMNPQRS").header("Host", "evil.example"))
+            .andExpect(header().string("Location", "/V/E4X10T4QZXSV-ABCDEFGHJKMNPQRS")) // relative : jamais vers un autre domaine
+        mvc.perform(get("/V").param("id", "E4X10T4QZXSV")).andExpect(status().isBadRequest) // l'identifiant seul ne suffit plus
+    }
+
+    @Test
+    fun `sans la bonne clé d'accès, une page existante est indiscernable d'une page inexistante`() {
+        publish()
+        val absent = mvc.perform(get("/V/ZZZZZZZZZZZZ-$key").header("Accept-Language", "fr")).andReturn().response
+        val wrongKey = mvc.perform(get("/V/E4X10T4QZXSV-ABCDEFGHJKMNPQRT").header("Accept-Language", "fr")).andReturn().response
+        val noKey = mvc.perform(get("/V/E4X10T4QZXSV").header("Accept-Language", "fr")).andReturn().response
+        listOf(absent, wrongKey, noKey).forEach { assertEquals(404, it.status) }
+        assertEquals(absent.contentAsString, wrongKey.contentAsString, "même page : rien ne dit que l'identifiant existe")
+        assertEquals(absent.contentAsString, noKey.contentAsString)
+        mvc.perform(get("/V/E4X10T4QZXSV-$key")).andExpect(status().isOk)
+    }
+
+    @Test
+    fun `la clé d'accès n'est stockée nulle part, la base seule, même avec la clé maîtresse, ne rend pas la page`() {
+        publish()
+        val row = jdbc.sql("select * from published_seal").query().listOfRows().single().toString()
+        assertFalse(key in row && "ABCDEFGHJKMNPQRS" in row)
+        assertNull(service.find("E4X10T4QZXSV", "ABCDEFGHJKMNPQRT"))
+        assertNotNull(service.find("E4X10T4QZXSV", key))
     }
 
     @Test

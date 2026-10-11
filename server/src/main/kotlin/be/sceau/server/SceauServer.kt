@@ -1,5 +1,6 @@
 package be.sceau.server
 
+import be.sceau.core.AccessKey
 import be.sceau.core.PublicationRules
 import be.sceau.core.PublishRequest
 import be.sceau.core.PublishedSeal
@@ -139,18 +140,21 @@ class SealService(private val repo: SealRepository, private val vault: SealVault
         val seal = request.seal
         if (!PublicationRules.isAcceptable(request) || !SEAL_ID.matches(seal.sealId) || !isInstant(seal.signedAt)) return PublishResult.INVALID
         val expiresAt = OffsetDateTime.now(clock).plusMonths(request.retentionMonths.toLong()).toInstant()
-        val sealed = vault.seal(seal)
+        val sealed = vault.seal(seal, request.accessKey)
         val inserted = repo.insert(sealed, vault.withdrawalMac(sealed.lookup, request.withdrawalCode), expiresAt)
         return if (inserted) PublishResult.CREATED else PublishResult.ALREADY_PUBLISHED
     }
 
     private fun isInstant(text: String) = runCatching { Instant.parse(text) }.isSuccess
 
-    /** Le sceau publié et son échéance, ou null s'il n'existe pas, a expiré ou ne s'authentifie pas. */
-    fun find(sealId: String): Found? {
-        if (!SEAL_ID.matches(sealId.uppercase())) return null
+    /**
+     * Le sceau publié et son échéance, ou null s'il n'existe pas, a expiré, ou si [accessKey] n'est pas la sienne :
+     * ces cas se ressemblent tous pour l'appelant, une page devinée ne se distingue pas d'une page inexistante.
+     */
+    fun find(sealId: String, accessKey: String): Found? {
+        if (!SEAL_ID.matches(sealId.uppercase()) || !AccessKey.isValid(accessKey.uppercase())) return null
         val (sealed, expiresAt) = repo.find(vault.lookup(sealId), clock.instant()) ?: return null
-        return vault.open(sealId, sealed)?.let { Found(it, expiresAt) }
+        return vault.open(sealId, accessKey, sealed)?.let { Found(it, expiresAt) }
     }
 
     /**

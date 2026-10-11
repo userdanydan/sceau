@@ -270,7 +270,9 @@ private fun SignatureSection(c: SealController) {
 
     Text(c.tr(K.FIELD_LANGUAGE))
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        listOf("fr" to "Français", "nl" to "Nederlands", "en" to "English").forEach { (code, name) ->
+        // Chaque langue nommée dans sa propre langue ; seules celles dont les textes existent (i18n/) sont proposées.
+        listOf("fr" to "Français", "nl" to "Nederlands", "de" to "Deutsch", "en" to "English")
+            .filter { it.first in be.sceau.core.i18n.Tr.SUPPORTED }.forEach { (code, name) ->
             Choice(c.tr.language == code, name) { c.setLanguage(code) }
         }
     }
@@ -326,6 +328,11 @@ private fun ResultSection(c: SealController) {
                     Hint(c.tr(TrustDisplay.messageKey(check.trusted)), if (check.trusted) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.error)
                     Hint(c.tr(K.VERIFY_INDICATION, check.indication))
                     check.signingTime?.let { Hint(c.tr(K.VERIFY_DATE, dateFormat.format(it))) }
+                    // Date d'une autorité d'horodatage (niveau B-T) : celle qui fait foi, à côté de la date déclarée.
+                    // « Certifiée » seulement si le jeton est signé par une autorité épinglée (core TimestampDisplay).
+                    check.timestampTime?.let {
+                        Hint(c.tr(be.sceau.core.TimestampDisplay.messageKey(check.timestampCertified), check.timestampAuthority ?: "?", dateFormat.format(it)))
+                    }
                     check.reason?.let { Hint(c.tr(K.VERIFY_REASON, it)) }
                 }
             }

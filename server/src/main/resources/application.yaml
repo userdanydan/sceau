@@ -46,3 +46,6 @@ logging:
     eu.europa.esig: OFF
     # PDFBox avertit abondamment sur des PDF imparfaits mais lisibles : seules les vraies erreurs restent.
     org.apache.pdfbox: ERROR
+    # Spring MVC peut citer l'URL d'une requête dans ses avertissements (requête mal formée, méthode refusée…) : l'URL
+    # d'une page de sceau contient sa clé d'accès, qui ne doit jamais finir dans un journal. Seules les erreurs restent.
+    org.springframework.web: ERROR

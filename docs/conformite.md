@@ -6,9 +6,9 @@ jour les deux ensemble.
 | | RGPD | Sécurité (OWASP) |
 |---|---|---|
 | Dernière vérification | 2026-10-11 | 2026-10-11 |
-| Modèle | Claude Sonnet 5.5 (claude-sonnet-5-5) | Claude Sonnet 5.5 (claude-sonnet-5-5) |
+| Modèle | Claude Sonnet 5.5 (claude-sonnet-5-5) | Claude Opus 5.5 (claude-opus-5-5) |
 | Résultats | [docs/rgpd.md](rgpd.md) | [docs/securite.md](securite.md) |
-| Constats ouverts | élevé 0 · moyen 4 · mineur 6 | critique 0 · élevé 1 · moyen 8 · mineur 6 |
+| Constats ouverts | élevé 0 · moyen 5 · mineur 9 | critique 0 · élevé 1 · moyen 8 · mineur 7 |
 
 ⚠ 1 constat de sécurité de gravité élevée ouvert, en cours de traitement (installateurs non signés, empreintes servies
 par le même serveur) — voir [docs/securite.md](securite.md).
@@ -22,3 +22,4 @@ Contrôle automatisé par IA : ni certification, ni audit juridique, ni test d'i
 ## Historique
 - 2026-10-07 : contrôle RGPD, transparence, accessibilité, licences, qualification (Claude Opus 5.5) ; correctifs des lots A, B, C appliqués le même jour (constats RGPD 4 corrigé, 1 mineur ouvert).
 - 2026-10-11 : premiers contrôles par les sous-agents `rgpd` et `securite` (Claude Sonnet 5.5) avant la mise en ligne puis avant la distribution publique ; qualification réglementaire (Claude Opus 5.5). Correctifs du jour : contournement du limiteur, taille des corps, PDF complété après signature, notice, code de retrait effacé à l'échéance, actions épinglées, jeton d'administration régénéré.
+- 2026-10-11 (version 1.1.0) : `rgpd` (Claude Sonnet 5.5) et `securite` (Claude Opus 5.5, conception cryptographique) ; constat élevé « horodatage dit certifié sans vérification » corrigé avant mise en ligne (ancre BOSA épinglée), textes inexacts corrigés, clé d'accès retirée du registre local.

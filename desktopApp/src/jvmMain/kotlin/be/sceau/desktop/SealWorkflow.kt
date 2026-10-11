@@ -1,5 +1,6 @@
 package be.sceau.desktop
 
+import be.sceau.core.AccessKey
 import be.sceau.core.PageSize
 import be.sceau.core.Placement
 import be.sceau.core.SealId
@@ -19,6 +20,7 @@ import be.sceau.signing.PadesSigner
 import be.sceau.signing.SigningCertificates
 import be.sceau.signing.SigningKeySource
 import kotlinx.serialization.json.Json
+import eu.europa.esig.dss.spi.x509.tsp.TSPSource
 import java.awt.image.BufferedImage
 import java.io.File
 import java.time.Instant
@@ -48,6 +50,8 @@ class SealWorkflow(
     val registry: SealRegistry,
     private val clock: () -> Instant = Instant::now,
     private val zone: ZoneId = ZoneId.systemDefault(),
+    /** Clé d'accès de chaque nouveau sceau (core AccessKey) : aléatoire en production, fixe en test. */
+    private val accessKeys: () -> String = ::newAccessKey,
 ) {
     /** Ce que le signataire a choisi dans l'interface ; [drawing] nul = QR armorial sans dessin. */
     data class Input(
@@ -60,13 +64,20 @@ class SealWorkflow(
         val tr: Tr,
     )
 
-    /** Le PDF signé, son entrée de registre, l'image du tampon (aperçu) et ce qui pourra être publié. */
-    data class Output(val signedPdf: ByteArray, val record: SealRecord, val stamp: BufferedImage, val publishable: PublishedSeal)
+    /**
+     * Le PDF signé, son entrée de registre, l'image du tampon (aperçu), ce qui pourra être publié, et la clé d'accès
+     * du sceau, à envoyer avec la publication (le serveur chiffre la page avec elle, puis l'oublie).
+     */
+    data class Output(val signedPdf: ByteArray, val record: SealRecord, val stamp: BufferedImage, val publishable: PublishedSeal, val accessKey: String)
 
     /** Un refus avec une clé de message, montré à l'utilisateur ; rien n'a été signé. */
     class Refused(val messageKey: String) : Exception(messageKey)
 
-    fun sign(input: Input, keySource: SigningKeySource): Output {
+    /**
+     * Signe [input] avec [keySource]. [timestamp] : autorité d'horodatage (niveau B-T) ; null = date de
+     * l'ordinateur (B-B), pour la clé de démonstration et les tests.
+     */
+    fun sign(input: Input, keySource: SigningKeySource, timestamp: TSPSource? = null): Output {
         input.intent.problems().firstOrNull()?.let { throw Refused(it.messageKey) }
         if (!VerificationUrl.isValidBase(input.verificationBase)) throw Refused(K.PROBLEM_INVALID_BASE_URL)
         // Ajouter des pages d'annexe réécrit le PDF et casserait les signatures qu'il contient déjà.
@@ -87,12 +98,14 @@ class SealWorkflow(
             // L'identifiant dérive du document ET de l'instant de signature : re-signer le même PDF donne un
             // nouveau sceau (deux signatures distinctes ne doivent jamais partager une page de vérification).
             val sealId = SealId.fromDigest(PdfFiles.sha256(digest + signedAt.toString().encodeToByteArray()))
-            val url = VerificationUrl.of(input.verificationBase, sealId)
+            // Clé d'accès tirée au hasard pour CE sceau : dans le QR et sur le cachet, jamais déduite du document.
+            val accessKey = accessKeys()
+            val url = VerificationUrl.of(input.verificationBase, sealId, accessKey)
             // Clé de démonstration : le cachet l'affiche lui-même, car le destinataire du PDF ne voit jamais l'écran du signataire.
             val demo = keySource is DemoKey
             val lines = StampText.lines(
                 input.tr, signerName, input.intent, formatDate(signedAt, input.tr), sealId,
-                verificationAddress = VerificationUrl.displayAddress(input.verificationBase, sealId), demo = demo,
+                verificationAddress = VerificationUrl.displayAddress(input.verificationBase), demo = demo, accessKey = accessKey,
             )
             val stamp = StampImage.render(ArmorialQrImage.render(url, input.drawing), lines, Placement.scaleOf(input.rect), demo)
 
@@ -101,7 +114,7 @@ class SealWorkflow(
                 PadesSigner.Request(
                     pdf = prepared, token = token, key = key, signerName = signerName,
                     reason = input.intent.reasonText(input.tr), stampPng = StampImage.png(stamp),
-                    rect = input.rect, page = page, signingDate = Date.from(signedAt),
+                    rect = input.rect, page = page, signingDate = Date.from(signedAt), timestamp = timestamp,
                 ),
             )
             val record = SealRecord(
@@ -110,13 +123,15 @@ class SealWorkflow(
                 mention = input.intent.mention,
                 reservationType = input.intent.reservationType,
                 signedAt = signedAt.toString(),
-                verificationUrl = url,
+                // Sans la clé d'accès (minimisation) : rien ne relit ce champ, et le registre n'a pas à garder de quoi
+                // ouvrir la page ; la clé n'existe que dans le PDF signé (QR et cachet).
+                verificationUrl = VerificationUrl.of(input.verificationBase, sealId, accessKey).substringBeforeLast('-'),
                 demo = demo,
             )
             registry.add(record)
             // Ce qui peut être publié : exactement ce que le cachet montre déjà (core PublishedSeal).
             val publishable = PublishedSeal(sealId, signerName, input.intent.mentionText(input.tr), input.intent.reservationType, signedAt.toString(), record.demo)
-            return Output(signed, record, stamp, publishable)
+            return Output(signed, record, stamp, publishable, accessKey)
         }
     }
 
@@ -127,6 +142,9 @@ class SealWorkflow(
             .withZone(zone)
             .format(instant)
 }
+
+/** Une clé d'accès neuve, tirée d'un générateur cryptographique (forme : core AccessKey). */
+fun newAccessKey(): String = AccessKey.fromRandom(ByteArray(AccessKey.RANDOM_BYTES).also(java.security.SecureRandom()::nextBytes))
 
 /**
  * Registre local des sceaux émis (JSON), minimal par conception (voir [SealRecord]).

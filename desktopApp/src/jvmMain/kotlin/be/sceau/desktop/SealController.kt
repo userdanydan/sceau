@@ -79,6 +79,8 @@ class SealController(
     private val demoKey: SigningKeySource = DemoKey(),
     private val publisher: SealPublisher = SealPublisher(),
     private val newWithdrawalCode: () -> String = SealPublisher::newWithdrawalCode,
+    /** Autorité d'horodatage des signatures avec la carte ; remplaçable en test (aucun appel réseau). */
+    private val timestampSource: () -> eu.europa.esig.dss.spi.x509.tsp.TSPSource = QualifiedTimestamp::source,
 ) {
     var tr by mutableStateOf(Tr.forLocale(settings.get(LANGUAGE) ?: java.util.Locale.getDefault().toLanguageTag()))
         private set
@@ -313,7 +315,7 @@ class SealController(
     fun refreshArmorial() {
         val base = if (VerificationUrl.isValidBase(verificationBase)) verificationBase else DEFAULT_BASE_URL
         // Empreinte factice de la taille d'un SHA-256 : l'URL a la même longueur, donc le QR la même version, que la vraie.
-        val url = VerificationUrl.of(base, SealId.fromDigest(ByteArray(32) { it.toByte() }))
+        val url = VerificationUrl.of(base, SealId.fromDigest(ByteArray(32) { it.toByte() }), PREVIEW_ACCESS_KEY)
         val qr = runCatching { ArmorialQrImage.render(url, drawing) }.getOrNull()
         armorialPreview = qr
         armorialReadable = qr != null && decodes(qr, url)
@@ -325,7 +327,7 @@ class SealController(
         val demo = keyChoice == KeyChoice.DEMO
         val lines = StampText.lines(
             tr, tr(K.PREVIEW_SIGNER_PLACEHOLDER), intent, workflow.formatDate(Instant.now(), tr), PREVIEW_SEAL_ID,
-            verificationAddress = VerificationUrl.displayAddress(verificationBase, PREVIEW_SEAL_ID), demo = demo,
+            verificationAddress = VerificationUrl.displayAddress(verificationBase), demo = demo, accessKey = PREVIEW_ACCESS_KEY,
         )
         // Aperçu rendu à l'échelle de référence : il est affiché réduit, inutile de le dessiner à 300 dpi en grand.
         return StampImage.render(qr, lines, alertLastLine = demo)
@@ -371,7 +373,9 @@ class SealController(
             try {
                 val output = withContext(io) {
                     val source = if (keyChoice == KeyChoice.EID) EidCard { askPin() } else demoKey
-                    workflow.sign(SealWorkflow.Input(name, bytes, intent, rect, drawing, verificationBase, tr), source)
+                    // Horodatage qualifié pour la carte seulement : la démonstration n'a pas à solliciter BOSA.
+                    val timestamp = if (keyChoice == KeyChoice.EID) timestampSource() else null
+                    workflow.sign(SealWorkflow.Input(name, bytes, intent, rect, drawing, verificationBase, tr), source, timestamp)
                 }
                 try {
                     withContext(io) { target.writeBytes(output.signedPdf) }
@@ -440,7 +444,7 @@ class SealController(
      */
     private suspend fun publish(output: SealWorkflow.Output): String {
         val code = newWithdrawalCode()
-        val outcome = withContext(io) { publisher.publish(verificationBase, output.publishable, retentionMonths, code) }
+        val outcome = withContext(io) { publisher.publish(verificationBase, output.publishable, retentionMonths, code, output.accessKey) }
         // Même calcul que le serveur (mois civils depuis maintenant, en UTC) : à quelques secondes près, la date à
         // laquelle la page disparaît, et donc le code de retrait avec elle.
         val until = java.time.OffsetDateTime.now(java.time.ZoneOffset.UTC).plusMonths(retentionMonths.toLong()).toInstant()
@@ -468,6 +472,9 @@ class SealController(
 
         /** Affiché sur le tampon d'aperçu : le vrai identifiant n'est connu qu'une fois le document définitif. */
         private const val PREVIEW_SEAL_ID = "XXXXXXXXXXXX"
+
+        /** Clé d'exemple de l'aperçu : même longueur que la vraie, donc même QR et même cachet. */
+        private const val PREVIEW_ACCESS_KEY = "XXXXXXXXXXXXXXXX"
         // Clés des réglages persistants (Settings).
         private const val LANGUAGE = "language"
         private const val BASE_URL = "verificationBase"

@@ -12,17 +12,23 @@ visible personnalisé : une **armoirie** (ton dessin fondu dans un QR code), le 
 ## Ce que fait la signature
 
 - La signature est une **signature PAdES** (ETSI EN 319 142) faite avec la **clé de signature** de la carte eID
-  (certificat « non-répudiation »), jamais la clé d'authentification. Sceau ne garantit pas la valeur juridique du
-  résultat (niveau B-B, sans horodatage ; chemin carte pas encore essayé avec une vraie carte) et ne donne pas de
-  conseil juridique. Elle se vérifie dans Adobe Reader ou avec le validateur de l'UE.
+  (certificat qualifié « non-répudiation »), jamais la clé d'authentification : c'est une **signature électronique
+  qualifiée**, qui a la même valeur juridique qu'une signature manuscrite dans toute l'UE (eIDAS, art. 25.2). Niveau
+  **B-T** : la date et l'heure sont certifiées par le service d'horodatage qualifié de l'État belge (BOSA,
+  `http://tsa.belgium.be/connect`, gratuit pour un usage non commercial ; seule une empreinte lui est envoyée). Limite :
+  chemin carte pas encore essayé par l'éditeur avec une vraie carte. N'ont **pas** de valeur juridique : la clé de démonstration, la page publique d'un sceau
+  (informations déclarées) et le contrôle d'intégrité du site (pas une validation eIDAS). Pas de conseil juridique.
 - La **mention** et la **réserve** sont signées : dans la raison de la signature (/Reason), sur le cachet, et
   pour la réserve dans une **page d'annexe** ajoutée avant la signature, visible par l'autre partie.
 - Une réserve a un **type**, dont l'effet est écrit dans l'annexe : *réserve de droits* (contester plus tard, sans
   accord de l'autre partie), *condition suspensive* (effets suspendus à un événement), *refus de clause*
   (contre-offre : pas de contrat sans acceptation de l'autre partie). Une réserve ne peut pas écarter une règle
   légale impérative. Ce qui suit (acceptation, nouvelle signature) se fait hors de l'appli.
-- Le QR ne contient qu'une **URL de vérification** courte (`HTTPS://SCEAU-DAN.DUCKDNS.ORG/V/<ID>`), pour rester
-  lisible malgré le dessin.
+- Le QR contient l'**URL de vérification** `HTTPS://SCEAU-DAN.DUCKDNS.ORG/V/<ID>-<CLÉ>` : l'identifiant (60 bits) et une
+  **clé d'accès** aléatoire (80 bits), imprimés aussi sur le cachet. La page est chiffrée avec une clé dérivée de cette
+  clé d'accès, que le serveur ne garde pas : une adresse devinée ne donne rien, même à qui volerait le serveur.
+- Langues : français, néerlandais, allemand, anglais (appli et site ; textes dans `i18n/`, servis côté site par le
+  `MessageSource` et le `LocaleResolver` de Spring, choix `?lang=` sans cookie).
 
 ## Utilisation (développement)
 
@@ -104,7 +110,8 @@ règles métier et leurs tests) : [docs/lire-le-code.md](docs/lire-le-code.md).
 
 ## Limites connues
 
-- Niveau PAdES **B-B** : la date de signature est celle de l'ordinateur (pas d'horodatage qualifié, B-T à venir).
+- Niveau PAdES **B-T** avec la carte (horodatage qualifié BOSA, connexion internet nécessaire pour signer) ; la clé de
+  démonstration reste en B-B. Pas encore de niveau B-LT/B-LTA (validation à très long terme).
 - La vérification est **hors ligne, intégrité seule** (« Signature intacte », plus une alerte si le PDF a été complété
   après sa dernière signature) : le nom affiché est celui
   inscrit dans le certificat et l'appli comme le site disent « non vérifié auprès d'une autorité reconnue ». Une signature
@@ -119,12 +126,13 @@ règles métier et leurs tests) : [docs/lire-le-code.md](docs/lire-le-code.md).
 ## Contrôle de conformité
 
 La conformité RGPD et la sécurité applicative (référentiel OWASP) de ce projet sont contrôlées par des agents IA
-(sous-agents indépendants `rgpd` et `securite`), exécutés avec le modèle **Claude Sonnet 5.5 (claude-sonnet-5-5)**.
+(sous-agents indépendants `rgpd` et `securite`), exécutés avec les modèles **Claude Sonnet 5.5 (claude-sonnet-5-5)**
+pour le RGPD et **Claude Opus 5.5 (claude-opus-5-5)** pour la sécurité.
 Source unique : [docs/conformite.md](docs/conformite.md).
 
 - Dernière vérification RGPD : 2026-10-11 — résultats : [docs/rgpd.md](docs/rgpd.md)
 - Dernière vérification sécurité : 2026-10-11 — résultats : [docs/securite.md](docs/securite.md)
-- Constats ouverts — RGPD : 0 élevé, 4 moyen, 6 mineur · Sécurité : 0 critique, 1 élevé, 8 moyen, 6 mineur
+- Constats ouverts — RGPD : 0 élevé, 5 moyen, 9 mineur · Sécurité : 0 critique, 1 élevé, 8 moyen, 7 mineur
 
 ⚠ 1 constat de gravité élevée ouvert, en cours de traitement — voir le détail dans [docs/securite.md](docs/securite.md).
 

@@ -14,10 +14,12 @@ import javax.crypto.spec.SecretKeySpec
  *
  * Objectif (exigence RGPD de l'utilisateur) : la base seule ne révèle rien, pas même quels sceaux existent.
  *  - La clé de ligne est `lookup = HMAC-SHA256(lookupKey, sealId)` : l'identifiant du sceau n'est jamais stocké.
- *  - Chaque sceau est chiffré en AES-256-GCM sous sa propre clé `HKDF(masterKey, info = "seal:" + sealId)`.
- *    Lire un enregistrement exige donc la clé maîtresse *et* l'identifiant du sceau, que seuls connaissent les
- *    détenteurs du document ou de son QR : une base volée plus une clé maîtresse volée ne se déchiffrent toujours
- *    pas en bloc.
+ *  - Chaque sceau est chiffré en AES-256-GCM sous sa propre clé
+ *    `HKDF(masterKey, info = "seal:" + sealId + ":" + cléD'accès)`. La clé d'accès (80 bits, voir `AccessKey` dans
+ *    core) est tirée par l'appli, imprimée dans le QR et sur le cachet, reçue à la publication puis oubliée : elle
+ *    n'est stockée nulle part. Lire un enregistrement exige donc la clé maîtresse, l'identifiant ET la clé d'accès,
+ *    que seuls ont les détenteurs du document : un identifiant deviné ne donne rien, et une base volée avec la clé
+ *    maîtresse ne se déchiffre pas non plus.
  *  - GCM authentifie : la clé de recherche est liée comme donnée associée, donc un chiffré recopié sur une autre
  *    ligne, ou altéré, échoue au déchiffrement au lieu de montrer un contenu falsifié.
  *  - Effacer une ligne efface le sceau ; il n'en existe aucune autre copie (ni cache en clair, ni log).
@@ -56,22 +58,25 @@ class SealVault(masterKey: ByteArray) {
     fun withdrawalMatches(lookup: String, code: String, stored: ByteArray): Boolean =
         MessageDigest.isEqual(withdrawalMac(lookup, code), stored)
 
-    /** Chiffre un sceau pour le stockage. */
-    fun seal(record: PublishedSeal): Sealed {
+    /** Chiffre un sceau pour le stockage, sous une clé qui dépend de [accessKey] (jamais stockée). */
+    fun seal(record: PublishedSeal, accessKey: String): Sealed {
         val lookup = lookup(record.sealId)
         val nonce = ByteArray(NONCE_BYTES).also(random::nextBytes) // aléatoire par enregistrement : jamais réutilisé avec une même clé
         val plain = json.encodeToString(PublishedSeal.serializer(), record).encodeToByteArray()
         try {
-            val cipher = cipher(Cipher.ENCRYPT_MODE, record.sealId, nonce, lookup)
+            val cipher = cipher(Cipher.ENCRYPT_MODE, record.sealId, accessKey, nonce, lookup)
             return Sealed(lookup, nonce, cipher.doFinal(plain))
         } finally {
             plain.fill(0) // le clair ne survit pas à l'appel
         }
     }
 
-    /** Null si les données ne s'authentifient pas (ligne altérée, ou pas le sceau qu'elle prétend être). */
-    fun open(sealId: String, sealed: Sealed): PublishedSeal? = runCatching {
-        val plain = cipher(Cipher.DECRYPT_MODE, sealId, sealed.nonce, sealed.lookup).doFinal(sealed.ciphertext)
+    /**
+     * Null si les données ne s'authentifient pas : mauvaise clé d'accès (GCM échoue, rien n'est révélé), ligne altérée,
+     * ou pas le sceau qu'elle prétend être.
+     */
+    fun open(sealId: String, accessKey: String, sealed: Sealed): PublishedSeal? = runCatching {
+        val plain = cipher(Cipher.DECRYPT_MODE, sealId, accessKey, sealed.nonce, sealed.lookup).doFinal(sealed.ciphertext)
         try {
             json.decodeFromString(PublishedSeal.serializer(), plain.decodeToString())
                 .takeIf { it.sealId.equals(sealId, ignoreCase = true) }
@@ -80,8 +85,9 @@ class SealVault(masterKey: ByteArray) {
         }
     }.getOrNull()
 
-    private fun cipher(mode: Int, sealId: String, nonce: ByteArray, lookup: String): Cipher {
-        val key = Hkdf.derive(encryptionRoot, salt = SALT, info = "seal:${sealId.uppercase()}".encodeToByteArray(), length = KEY_BYTES)
+    private fun cipher(mode: Int, sealId: String, accessKey: String, nonce: ByteArray, lookup: String): Cipher {
+        val info = "seal:${sealId.uppercase()}:${accessKey.uppercase()}".encodeToByteArray()
+        val key = Hkdf.derive(encryptionRoot, salt = SALT, info = info, length = KEY_BYTES)
         return Cipher.getInstance("AES/GCM/NoPadding").apply {
             init(mode, SecretKeySpec(key, "AES"), GCMParameterSpec(TAG_BITS, nonce))
             updateAAD(lookup.encodeToByteArray())

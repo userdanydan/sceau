@@ -26,6 +26,10 @@ object SigningErrors {
             "CKR_TOKEN_NOT_PRESENT" in text || "0 slots" in text || "CKR_DEVICE_REMOVED" in text -> K.ERROR_NO_CARD
             // Message levé par EidCard.open (module signing).
             "eID middleware not found" in text -> K.ERROR_NO_MIDDLEWARE
+            // Service d'horodatage injoignable ou en refus (pas d'internet, service arrêté) : DSS cite son adresse ou
+            // lève une erreur de ressource externe. Rien n'est enregistré ; réessayer plus tard suffit.
+            "tsa.belgium.be" in text || chain.any { it::class.simpleName == "DSSExternalResourceException" } ||
+                "timestamp" in text.lowercase() -> K.ERROR_TIMESTAMP_UNAVAILABLE
             else -> K.ERROR_UNEXPECTED
         }
     }

@@ -52,7 +52,16 @@ enum class SealOrigin { APP, WEB }
  * empreinte (HMAC) : une base volée ne permet pas de retirer les sceaux des autres.
  */
 @Serializable
-data class PublishRequest(val seal: PublishedSeal, val retentionMonths: Int = Retention.DEFAULT_MONTHS, val withdrawalCode: String)
+data class PublishRequest(
+    val seal: PublishedSeal,
+    val retentionMonths: Int = Retention.DEFAULT_MONTHS,
+    val withdrawalCode: String,
+    /**
+     * Clé d'accès du sceau ([AccessKey]) : le serveur s'en sert pour chiffrer la page, puis l'oublie. Elle ne fait pas
+     * partie de [PublishedSeal], qui est ce qui est stocké (chiffré).
+     */
+    val accessKey: String,
+)
 
 /**
  * Ce que le serveur accepte de publier. La page d'un sceau est publique : ces bornes empêchent qu'elle serve à
@@ -96,6 +105,7 @@ object PublicationRules {
         val s = request.seal
         return Retention.isValid(request.retentionMonths) &&
             WITHDRAWAL_CODE.matches(request.withdrawalCode) &&
+            AccessKey.isValid(request.accessKey) &&
             s.signerName.isNotBlank() && s.signerName.length <= MAX_SIGNER_NAME && isPlainText(s.signerName) &&
             s.mentionText.length <= MAX_MENTION && isPlainText(s.mentionText) &&
             // Sans cette forme, ce champ libre ferait de chaque ligne un stockage de 64 Ko au choix de l'anonyme.
