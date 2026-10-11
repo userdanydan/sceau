@@ -15,7 +15,7 @@ plugins {
  * version : changer ce numéro, committer, puis poser le tag `v<numéro>` ; le pipeline de publication refuse un tag
  * qui ne correspond pas (.github/workflows/release.yml).
  */
-val appVersion = "1.1.0"
+val appVersion = "1.2.0"
 
 val generatedBuildInfo = layout.buildDirectory.dir("generated/buildinfo/kotlin")
 val generateBuildInfo by tasks.registering {

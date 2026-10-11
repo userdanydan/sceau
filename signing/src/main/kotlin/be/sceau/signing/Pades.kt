@@ -132,6 +132,12 @@ data class SignatureCheck(
      * « certifiée » ; sinon elle n'est que « déclarée » par celui qui a fabriqué le jeton (voir core `TimestampDisplay`).
      */
     val timestampCertified: Boolean = false,
+    /**
+     * Longueur du fichier tel qu'il était quand cette signature a été posée (fin de sa plage signée), ou null si la
+     * plage est illisible. Les octets `[0, signedLength)` sont exactement le PDF de cette version : c'est ce qui permet
+     * de reconnaître un document scellé même après une contre-signature, qui ajoute à la fin sans rien réécrire.
+     */
+    val signedLength: Long? = null,
 ) {
     /**
      * Le certificat est-il vérifié jusqu'à une autorité reconnue ? Un seul endroit décide : l'appli et le site
@@ -187,6 +193,7 @@ object PadesVerifier {
                 reason = sig.pdfRevision?.reason,
                 indication = reports.simpleReport.getIndication(sig.id).name,
                 coversWholeDocument = revision?.signatureByteRange?.let { coveredEnd(it) >= end } ?: false,
+                signedLength = revision?.signatureByteRange?.let { coveredEnd(it) }?.takeIf { it in 1..pdf.size.toLong() },
                 timestampTime = signatureTimestamp(sig)?.productionTime,
                 // L'organisation (« QTSP: FPS Policy and Support - BOSA ») parle plus au lecteur que le nom de l'unité
                 // technique qui a signé l'horodatage (« Timestamp Unit 202302 »).
@@ -206,6 +213,50 @@ object PadesVerifier {
     /** Premier horodatage de la signature dont l'empreinte correspond (un horodatage altéré n'est pas montré). */
     private fun signatureTimestamp(sig: eu.europa.esig.dss.diagnostic.SignatureWrapper) =
         sig.timestampList.firstOrNull { it.type.isContentTimestamp.not() && it.isMessageImprintDataFound && it.isMessageImprintDataIntact }
+
+    /** Un document réel a rarement plus de quelques signatures ; au-delà, ce sont des versions fabriquées pour coûter cher. */
+    private const val MAX_COMPARED_VERSIONS = 8
+
+    /** Blancs finaux tolérés dans la comparaison (sauts de ligne ajoutés par un courriel ou un transfert). */
+    private const val MAX_TRAILING_BLANKS = 16L
+
+    /** Résultat de la comparaison d'un PDF déposé avec l'empreinte publiée d'un sceau ([compareDocument]). */
+    enum class DocumentComparison {
+        /** Le fichier est exactement le document scellé (à des blancs finaux près, ajoutés par un transfert). */
+        EXACT,
+
+        /**
+         * Le document scellé est intact au début du fichier, mais quelque chose a été ajouté après lui : une
+         * contre-signature, ou une modification (éventuellement suivie d'une signature qui la couvre). Il ne faut pas
+         * dire « c'est le document scellé » : seul son début l'est, le reste est à examiner.
+         */
+        SEALED_THEN_EXTENDED,
+
+        /** Ni le fichier ni aucune de ses versions signées n'est le document scellé. */
+        DIFFERENT,
+    }
+
+    /**
+     * Compare le PDF déposé à l'empreinte SHA-256 (hexadécimal) publiée avec un sceau : d'abord le fichier entier, puis
+     * chacune des versions signées qu'il contient ([checks], `signedLength`) ; une version scellée suivie d'ajouts donne
+     * [DocumentComparison.SEALED_THEN_EXTENDED], jamais [DocumentComparison.EXACT].
+     */
+    fun compareDocument(pdf: ByteArray, checks: List<SignatureCheck>, expectedSha256: String): DocumentComparison {
+        val expected = runCatching { java.util.HexFormat.of().parseHex(expectedSha256) }.getOrNull() ?: return DocumentComparison.DIFFERENT
+        fun prefixMatches(n: Long) = java.security.MessageDigest.isEqual(
+            java.security.MessageDigest.getInstance("SHA-256").apply { update(pdf, 0, n.toInt()) }.digest(), expected,
+        )
+        // Le fichier entier, ou ce même fichier auquel un transfert aurait ajouté quelques blancs en fin : on essaie
+        // chaque longueur entre « sans blancs finaux » et « entier », le document scellé finissant lui-même souvent
+        // par un saut de ligne. Au plus MAX_TRAILING_BLANKS longueurs : au-delà, ce n'est plus un accident de transfert.
+        val whole = (pdf.size.toLong() downTo maxOf(significantLength(pdf), pdf.size.toLong() - MAX_TRAILING_BLANKS))
+        if (whole.any(::prefixMatches)) return DocumentComparison.EXACT
+        // Seules les versions dont la signature est intacte comptent (une fausse signature ne désigne pas une « version
+        // scellée »), et au plus MAX_COMPARED_VERSIONS d'entre elles : chaque comparaison hache jusqu'à 20 Mo.
+        val earlier = checks.filter { it.intact }.mapNotNull { it.signedLength }.distinct()
+            .filter { it < significantLength(pdf) }.sortedDescending().take(MAX_COMPARED_VERSIONS)
+        return if (earlier.any(::prefixMatches)) DocumentComparison.SEALED_THEN_EXTENDED else DocumentComparison.DIFFERENT
+    }
 
     /** Fin de la plage signée `[début1, longueur1, début2, longueur2]` : début2 + longueur2. */
     private fun coveredEnd(byteRange: List<java.math.BigInteger>): Long =

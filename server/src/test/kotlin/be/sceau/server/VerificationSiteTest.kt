@@ -227,6 +227,33 @@ class VerificationSiteTest {
         mvc.perform(get("/telecharger").header("Accept-Language", "nl")).andExpect(content().string(containsString("Handleiding met uw eID-kaart")))
     }
 
+    private fun sha256Hex(b: ByteArray) = java.util.HexFormat.of().formatHex(java.security.MessageDigest.getInstance("SHA-256").digest(b))
+
+    private fun verifyAgainst(pdf: ByteArray, ref: String) =
+        mvc.perform(multipart("/verifier").file(MockMultipartFile("pdf", "recu.pdf", "application/pdf", pdf)).param("ref", ref).header("Accept-Language", "fr"))
+
+    @Test
+    fun `depuis la page du sceau, le PDF reçu est reconnu comme le document scellé, un autre non`() {
+        val scelle = signedPdf()
+        publish(seal.copy(documentSha256 = sha256Hex(scelle)))
+        mvc.perform(get("/V/E4X10T4QZXSV-$key").header("Accept-Language", "fr"))
+            .andExpect(content().string(containsString("href=\"/verifier?ref=E4X10T4QZXSV-$key\"")))
+        mvc.perform(get("/verifier").param("ref", "E4X10T4QZXSV-$key").header("Accept-Language", "fr"))
+            .andExpect(content().string(containsString("name=\"ref\" value=\"E4X10T4QZXSV-$key\"")))
+        verifyAgainst(scelle, "E4X10T4QZXSV-$key").andExpect(status().isOk)
+            .andExpect(content().string(containsString("Ce PDF est exactement le document scellé du sceau E4X10T4QZXSV")))
+        verifyAgainst(signedPdf(), "E4X10T4QZXSV-$key")
+            .andExpect(content().string(containsString("role=\"alert\">ATTENTION : ce PDF n'est pas le document scellé du sceau E4X10T4QZXSV")))
+    }
+
+    @Test
+    fun `sans empreinte publiée ou sans la bonne clé, la comparaison est dite impossible, jamais réussie`() {
+        publish()
+        verifyAgainst(signedPdf(), "E4X10T4QZXSV-$key").andExpect(content().string(containsString("publié sans empreinte du document")))
+        verifyAgainst(signedPdf(), "E4X10T4QZXSV-ABCDEFGHJKMNPQRT").andExpect(content().string(containsString("Sceau E4X10T4QZXSV introuvable")))
+            .andExpect(content().string(not(containsString("exactement le document scellé"))))
+    }
+
     @Test
     fun `chaque page porte un repère main et un pied de page avec le contact unique, le logiciel indépendant et la portée des données`() {
         listOf("/", "/verifier", "/V/ZZZZZZZZZZZZ").forEach { url ->

@@ -27,6 +27,9 @@ visible personnalisé : une **armoirie** (ton dessin fondu dans un QR code), le 
 - Le QR contient l'**URL de vérification** `HTTPS://SCEAU-DAN.DUCKDNS.ORG/V/<ID>-<CLÉ>` : l'identifiant (60 bits) et une
   **clé d'accès** aléatoire (80 bits), imprimés aussi sur le cachet. La page est chiffrée avec une clé dérivée de cette
   clé d'accès, que le serveur ne garde pas : une adresse devinée ne donne rien, même à qui volerait le serveur.
+- **Lien page ↔ document** (depuis 1.2.0) : l'empreinte SHA-256 du PDF signé est publiée avec le sceau ; depuis la page
+  du sceau, « Vérifier qu'un PDF est bien celui de ce sceau » dit si le fichier reçu est le document scellé (ou une
+  version contresignée ensuite), et alerte sinon : un QR recopié sur un autre document est démasqué.
 - Langues : français, néerlandais, allemand, anglais (appli et site ; textes dans `i18n/`, servis côté site par le
   `MessageSource` et le `LocaleResolver` de Spring, choix `?lang=` sans cookie).
 
@@ -132,7 +135,7 @@ Source unique : [docs/conformite.md](docs/conformite.md).
 
 - Dernière vérification RGPD : 2026-10-11 — résultats : [docs/rgpd.md](docs/rgpd.md)
 - Dernière vérification sécurité : 2026-10-11 — résultats : [docs/securite.md](docs/securite.md)
-- Constats ouverts — RGPD : 0 élevé, 5 moyen, 9 mineur · Sécurité : 0 critique, 1 élevé, 8 moyen, 7 mineur
+- Constats ouverts — RGPD : 0 élevé, 4 moyen, 9 mineur · Sécurité : 0 critique, 1 élevé, 8 moyen, 8 mineur
 
 ⚠ 1 constat de gravité élevée ouvert, en cours de traitement — voir le détail dans [docs/securite.md](docs/securite.md).
 

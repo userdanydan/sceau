@@ -174,7 +174,13 @@ class Pages(
                 dt { +t(K.WEB_SEAL_DATE) }; dd { +format(Instant.parse(s.signedAt), t) }
             }
             p { +t(K.WEB_SEAL_COMPARE) }
-            p { a(t.link("/verifier")) { +t(K.WEB_VERIFY_LINK) } }
+            // Avec l'empreinte du document scellé, le lien compare le PDF reçu à ce sceau ; sinon, vérification simple.
+            val key = SealRef.parse(ref)?.second
+            if (s.documentSha256 != null && key != null) {
+                p { a(t.link("/verifier?ref=" + SealRef.format(s.sealId, key))) { +t(K.WEB_SEAL_CHECK_PDF) } }
+            } else {
+                p { a(t.link("/verifier")) { +t(K.WEB_VERIFY_LINK) } }
+            }
             p("muted") { +t(K.WEB_SEAL_KEPT_UNTIL, formatDate(found.expiresAt, t)) }
             // Signalement (usurpation, contenu illicite) : un courriel prérempli plutôt qu'un formulaire, pour que le
             // site ne stocke rien de plus. Champs inspirés de l'art. 16 du DSA, appliqué volontairement.
@@ -303,7 +309,30 @@ class Pages(
     }
 
     @GetMapping("/verifier", produces = [MediaType.TEXT_HTML_VALUE])
-    fun verifyForm(req: HttpServletRequest): String = verifyPage(tr(req), null, null)
+    fun verifyForm(@RequestParam("ref", required = false) ref: String?, req: HttpServletRequest): String =
+        verifyPage(tr(req), null, null, ref?.let(SealRef::parse))
+
+    /** Issue de la comparaison d'un PDF déposé avec le document scellé d'un sceau (voir [compare]). */
+    private enum class DocumentMatch(val messageKey: String) {
+        MATCH(K.VERIFY_MATCH_OK), EXTENDED(K.VERIFY_MATCH_EXTENDED), MISMATCH(K.VERIFY_MATCH_KO),
+        NO_FINGERPRINT(K.VERIFY_MATCH_NONE), UNKNOWN_SEAL(K.VERIFY_MATCH_UNKNOWN)
+    }
+
+    /**
+     * Le PDF déposé est-il le document scellé du sceau [ref] ? Le sceau est relu avec sa clé d'accès (sans elle, rien),
+     * puis l'empreinte publiée est comparée au fichier, puis à chacune de ses versions signées
+     * (`PadesVerifier.compareDocument`) : « identique » seulement pour le fichier entier ; un document scellé suivi
+     * d'ajouts (contre-signature ou modification) est dit tel, avec ses ajouts à examiner.
+     */
+    private fun compare(ref: Pair<String, String>, bytes: ByteArray, checks: List<SignatureCheck>): DocumentMatch {
+        val seal = service.find(ref.first, ref.second)?.seal ?: return DocumentMatch.UNKNOWN_SEAL
+        val expected = seal.documentSha256 ?: return DocumentMatch.NO_FINGERPRINT
+        return when (PadesVerifier.compareDocument(bytes, checks, expected)) {
+            PadesVerifier.DocumentComparison.EXACT -> DocumentMatch.MATCH
+            PadesVerifier.DocumentComparison.SEALED_THEN_EXTENDED -> DocumentMatch.EXTENDED
+            PadesVerifier.DocumentComparison.DIFFERENT -> DocumentMatch.MISMATCH
+        }
+    }
 
     /**
      * Vérifie un PDF signé déposé. Les octets ne vivent qu'en mémoire le temps de la vérification (seuil multipart
@@ -311,16 +340,22 @@ class Pages(
      * journalisé, le résultat n'est renvoyé qu'à la personne qui a déposé le fichier.
      */
     @PostMapping("/verifier", produces = [MediaType.TEXT_HTML_VALUE])
-    fun verify(@RequestParam("pdf") file: MultipartFile, req: HttpServletRequest, res: HttpServletResponse): String {
+    fun verify(
+        @RequestParam("pdf") file: MultipartFile,
+        @RequestParam("ref", required = false) ref: String?,
+        req: HttpServletRequest,
+        res: HttpServletResponse,
+    ): String {
         val t = tr(req)
+        val sealRef = ref?.let(SealRef::parse)
         val bytes = file.bytes
         return try {
             val checks = runCatching { PadesVerifier.verify(bytes) }.getOrNull()
             if (checks == null) {
                 res.status = HttpStatus.UNPROCESSABLE_CONTENT.value()
-                verifyPage(t, null, t(K.WEB_VERIFY_UNREADABLE))
+                verifyPage(t, null, t(K.WEB_VERIFY_UNREADABLE), sealRef)
             } else {
-                verifyPage(t, checks, null)
+                verifyPage(t, checks, null, sealRef, sealRef?.let { compare(it, bytes, checks) })
             }
         } finally {
             bytes.fill(0)
@@ -335,9 +370,20 @@ class Pages(
         return verifyPage(tr(req), null, tr(req)(K.WEB_VERIFY_TOO_LARGE))
     }
 
-    private fun verifyPage(t: Texts, checks: List<SignatureCheck>?, error: String?): String =
+    /**
+     * Page « Vérifier un PDF signé ». [sealRef] : venue de la page d'un sceau, elle compare aussi le PDF au document
+     * scellé de ce sceau ([match]) ; la référence voyage dans un champ caché du formulaire, jamais dans un cookie.
+     */
+    private fun verifyPage(
+        t: Texts,
+        checks: List<SignatureCheck>?,
+        error: String?,
+        sealRef: Pair<String, String>? = null,
+        match: DocumentMatch? = null,
+    ): String =
         page(t, t(K.WEB_VERIFY_TITLE), titleTag = (error?.let { t(K.WEB_ERROR_PREFIX) + " " } ?: "") + t(K.WEB_VERIFY_TITLE)) {
             p { +t(K.WEB_VERIFY_INTRO) }
+            sealRef?.let { p("warning") { +t(K.VERIFY_REF_INTRO, it.first) } }
             // Limite de la portée : intégrité seulement, ni identité garantie ni validation eIDAS.
             p("muted") { +t(K.WEB_VERIFY_SCOPE) }
             // Erreur avant le formulaire (le lecteur d'écran la rencontre d'abord) et reliée au champ fautif.
@@ -350,10 +396,16 @@ class Pages(
                         if (error != null) { attributes["aria-describedby"] = "verify-error"; attributes["aria-invalid"] = "true" }
                     }
                 }
+                sealRef?.let { (id, key) -> input(InputType.hidden, name = "ref") { value = SealRef.format(id, key) } }
                 button(type = ButtonType.submit) { +t(K.WEB_VERIFY_SUBMIT) }
             }
             checks?.let { list ->
                 h2 { +t(K.WEB_VERIFY_RESULTS) }
+                // La réponse à la question posée depuis la page du sceau d'abord : est-ce bien le document scellé ?
+                if (match != null && sealRef != null) {
+                    val cls = when (match) { DocumentMatch.MATCH -> "ok"; DocumentMatch.EXTENDED -> "warning"; DocumentMatch.MISMATCH -> "error"; else -> "muted" }
+                    p(cls) { if (match == DocumentMatch.MISMATCH) attributes["role"] = "alert"; +t(match.messageKey, sealRef.first) }
+                }
                 if (list.isEmpty()) p { +t(K.VERIFY_NONE) }
                 // Avant le détail : chaque signature peut être « intacte » alors que le document a été complété après.
                 if (PadesVerifier.modifiedAfterLastSignature(list)) p("error") { attributes["role"] = "alert"; +t(K.VERIFY_MODIFIED_AFTER) }

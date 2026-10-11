@@ -46,22 +46,22 @@ object Product {
  */
 object Conformity {
     /**
-     * Date et modèles du dernier passage réel des sous-agents (2026-10-11, version 1.1.0) : `rgpd` sur Sonnet 5.5,
-     * `securite` sur Opus 5.5 (conception cryptographique à juger).
+     * Date et modèles des derniers passages réels des sous-agents, le 2026-10-11 : `rgpd` sur Sonnet 5.5 (1.1.0 et 1.2.0),
+     * `securite` sur Opus 5.5 (1.1.0, conception cryptographique) puis Sonnet 5.5 (1.2.0).
      */
     const val CHECK_DATE = "2026-10-11"
     const val MODEL = "Claude Sonnet 5.5 (claude-sonnet-5-5) · Claude Opus 5.5 (claude-opus-5-5)"
 
     /** Constats RGPD encore ouverts (docs/rgpd.md) : élevé, moyen (« important »), mineur. */
     const val RGPD_OPEN_HIGH = 0
-    const val RGPD_OPEN_MEDIUM = 5
+    const val RGPD_OPEN_MEDIUM = 4
     const val RGPD_OPEN_MINOR = 9
 
     /** Constats de sécurité (OWASP) encore ouverts (docs/securite.md) : critique, élevé, moyen, mineur. */
     const val SECURITY_OPEN_CRITICAL = 0
     const val SECURITY_OPEN_HIGH = 1
     const val SECURITY_OPEN_MEDIUM = 8
-    const val SECURITY_OPEN_MINOR = 7
+    const val SECURITY_OPEN_MINOR = 8
 }
 
 

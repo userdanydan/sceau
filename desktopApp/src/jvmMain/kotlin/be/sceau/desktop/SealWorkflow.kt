@@ -130,7 +130,12 @@ class SealWorkflow(
             )
             registry.add(record)
             // Ce qui peut être publié : exactement ce que le cachet montre déjà (core PublishedSeal).
-            val publishable = PublishedSeal(sealId, signerName, input.intent.mentionText(input.tr), input.intent.reservationType, signedAt.toString(), record.demo)
+            // L'empreinte du PDF signé lui-même : le destinataire pourra vérifier sur le site que le fichier reçu est
+            // bien celui qui a été scellé (et pas un autre document sur lequel on aurait recopié le QR).
+            val publishable = PublishedSeal(
+                sealId, signerName, input.intent.mentionText(input.tr), input.intent.reservationType, signedAt.toString(), record.demo,
+                documentSha256 = HexFormat.of().formatHex(PdfFiles.sha256(signed)),
+            )
             return Output(signed, record, stamp, publishable, accessKey)
         }
     }

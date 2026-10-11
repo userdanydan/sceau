@@ -24,9 +24,10 @@ data class PublishedSeal(
     /** D'où vient le sceau ; absent dans les sceaux publiés avant la création en ligne, d'où la valeur par défaut. */
     val origin: SealOrigin = SealOrigin.APP,
     /**
-     * Sceau créé sur le site seulement : SHA-256 (hexadécimal) du PDF tel que téléchargé, cachet compris. Le
-     * destinataire peut ainsi vérifier, dans son navigateur, que le fichier reçu est bien celui qui a été cacheté.
-     * Une empreinte ne révèle rien du contenu ; elle ne sert qu'à comparer deux fichiers.
+     * SHA-256 (hexadécimal) du PDF tel que remis au destinataire, cachet et signature compris. Le destinataire peut
+     * ainsi vérifier sur le site que le fichier reçu est bien celui qui a été scellé, et pas un autre document sur
+     * lequel on aurait recopié le QR (voir `PadesVerifier.compareDocument`). Une empreinte ne révèle rien du contenu ;
+     * elle ne sert qu'à comparer deux fichiers. Null pour les sceaux publiés par l'appli avant la version 1.2.0.
      */
     val documentSha256: String? = null,
 )

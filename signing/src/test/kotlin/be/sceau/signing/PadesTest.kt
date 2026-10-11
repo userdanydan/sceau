@@ -97,6 +97,31 @@ class PadesTest {
         assertEquals(null, check.timestampAuthority)
     }
 
+    private fun sha256Hex(b: ByteArray) = java.util.HexFormat.of().formatHex(java.security.MessageDigest.getInstance("SHA-256").digest(b))
+
+    @Test
+    fun `le PDF scellé correspond à son empreinte publiée, un autre PDF non`() {
+        val signed = sign(blank)
+        val hash = sha256Hex(signed)
+        assertEquals(PadesVerifier.DocumentComparison.EXACT, PadesVerifier.compareDocument(signed, PadesVerifier.verify(signed), hash))
+        assertEquals(PadesVerifier.DocumentComparison.EXACT, PadesVerifier.compareDocument(signed + "\n".encodeToByteArray(), PadesVerifier.verify(signed), hash))
+        val other = sign(blank)
+        assertEquals(PadesVerifier.DocumentComparison.DIFFERENT, PadesVerifier.compareDocument(other, PadesVerifier.verify(other), hash))
+        assertEquals(PadesVerifier.DocumentComparison.DIFFERENT, PadesVerifier.compareDocument(signed, PadesVerifier.verify(signed), "pas une empreinte"))
+    }
+
+    @Test
+    fun `un PDF complété ou contresigné après le sceau n'est jamais dit identique, seulement scellé au début`() {
+        val signed = sign(blank)
+        val hash = sha256Hex(signed)
+        val beside = Placement.defaultFor(0, letter).let { it.copy(yPt = it.yPt + it.heightPt + 10f) }
+        val countersigned = sign(signed, beside)
+        assertEquals(PadesVerifier.DocumentComparison.SEALED_THEN_EXTENDED, PadesVerifier.compareDocument(countersigned, PadesVerifier.verify(countersigned), hash))
+        // Une modification glissée AVANT une contre-signature qui la couvre : toujours « ajouts à examiner », jamais « identique ».
+        val modifiedThenSigned = sign(signed + "\n% ajout non signé\n".encodeToByteArray(), beside)
+        assertEquals(PadesVerifier.DocumentComparison.SEALED_THEN_EXTENDED, PadesVerifier.compareDocument(modifiedThenSigned, PadesVerifier.verify(modifiedThenSigned), hash))
+    }
+
     @Test
     fun `un document sans signature n'en rapporte aucune`() {
         assertEquals(emptyList(), PadesVerifier.verify(blank))

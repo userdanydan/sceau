@@ -108,7 +108,11 @@ class SealWorkflowTest {
     fun `ce qui peut être publié est ce que le cachet montre, et la démo est marquée`() {
         val intent = SignatureIntent(Mention.AGREED_WITH_RESERVATIONS, reservations = "Article 5 refusé", reservationType = ReservationType.CLAUSE_REFUSAL)
         val out = workflow.sign(input(TestPdfs.contract(), intent), key)
-        assertEquals(be.sceau.core.PublishedSeal(out.record.sealId, "Démo Sceau", "Pour accord sous réserve", ReservationType.CLAUSE_REFUSAL, "2026-10-07T12:05:30Z", demo = true), out.publishable)
+        val expected = be.sceau.core.PublishedSeal(
+            out.record.sealId, "Démo Sceau", "Pour accord sous réserve", ReservationType.CLAUSE_REFUSAL, "2026-10-07T12:05:30Z", demo = true,
+            documentSha256 = java.util.HexFormat.of().formatHex(java.security.MessageDigest.getInstance("SHA-256").digest(out.signedPdf)),
+        )
+        assertEquals(expected, out.publishable, "l'empreinte publiée est celle du PDF signé remis au destinataire")
         assertTrue(out.record.demo)
     }
 
