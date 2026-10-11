@@ -52,6 +52,23 @@ class PadesTest {
     }
 
     @Test
+    fun `un PDF complété après sa signature est signalé, même si la signature reste intacte`() {
+        val signed = sign(blank)
+        assertFalse(PadesVerifier.modifiedAfterLastSignature(PadesVerifier.verify(signed)))
+        // Une révision ajoutée après coup : ici un simple commentaire PDF, mais ce pourrait être une page modifiée.
+        val completed = signed + "\n% ajout après la signature\n".encodeToByteArray()
+        val checks = PadesVerifier.verify(completed)
+        assertTrue(checks.single().intact, "la plage signée, elle, n'a pas bougé")
+        assertTrue(PadesVerifier.modifiedAfterLastSignature(checks))
+    }
+
+    @Test
+    fun `des blancs ajoutés en fin de fichier par un transfert ne passent pas pour une modification`() {
+        val checks = PadesVerifier.verify(sign(blank) + "\r\n\n".encodeToByteArray())
+        assertFalse(PadesVerifier.modifiedAfterLastSignature(checks))
+    }
+
+    @Test
     fun `un document sans signature n'en rapporte aucune`() {
         assertEquals(emptyList(), PadesVerifier.verify(blank))
     }

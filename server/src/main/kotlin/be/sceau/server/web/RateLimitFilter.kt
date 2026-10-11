@@ -19,21 +19,24 @@ import java.time.Duration
  *
  * - [VERIFY] : `POST /verifier`, 10 par minute. Chaque dépôt déclenche une vérification de PDF (jusqu'à 20 Mo, analyse
  *   DSS) qui occupe un des rares cœurs de la VM (1 cœur) ; un humain en fait quelques-unes par minute au plus.
- * - [API] : `/api/…`, 30 par minute. Publier ou retirer un sceau est un geste rare (un par signature). La limite
- *   borne aussi le devinage du jeton Bearer : au mieux 30 essais par minute et par adresse contre ~190 bits.
+ * - [PUBLISH] : `POST /api/seals`, 20 par heure. La publication est ouverte à tous, sans compte (2026-10-11) : c'est
+ *   cette limite qui empêche de remplir la base. Un signataire publie un sceau par document signé ; 20 par heure
+ *   couvre une matinée de signatures, alors qu'un robot sur une adresse plafonne à ~480 lignes par jour (~0,5 Mo).
+ * - [API] : le reste de `/api/…` (retrait), 30 par minute. Borne le devinage d'un code de retrait (130 bits) ou du
+ *   jeton d'administration : au mieux 30 essais par minute et par adresse.
  * - [LOOKUP] : `GET /V` et `GET /V/…`, 60 par minute. Un identifiant fait 60 bits (10^18 possibilités) : à 60
  *   essais par minute et par adresse, l'énumérer est impraticable, alors qu'un lecteur légitime en consulte un ou deux.
  *
  * Tout le reste (accueil, formulaire, feuille de style, confidentialité, `/actuator/health`) n'est pas limité : la
  * sonde de santé de l'hébergeur ne doit jamais recevoir 429.
  */
-enum class RateLimitRule(val perMinute: Int) {
-    VERIFY(10), API(30), LOOKUP(60);
+enum class RateLimitRule(val limit: Int, val window: Duration) {
+    VERIFY(10, Duration.ofMinutes(1)),
+    PUBLISH(20, Duration.ofHours(1)),
+    API(30, Duration.ofMinutes(1)),
+    LOOKUP(60, Duration.ofMinutes(1));
 
     companion object {
-        /** La fenêtre commune : une minute. */
-        val WINDOW: Duration = Duration.ofMinutes(1)
-
         /**
          * Catégorie d'une requête, ou null si elle n'est pas limitée. Le chemin est mis en minuscules car le site
          * accepte `/v/<id>` comme `/V/<ID>` ; les méthodes HEAD comptent comme GET (même coût, même fuite).
@@ -42,6 +45,7 @@ enum class RateLimitRule(val perMinute: Int) {
             val p = canonicalPath(path).lowercase()
             return when {
                 p == "/verifier" && method == "POST" -> VERIFY
+                p == "/api/seals" && method == "POST" -> PUBLISH
                 p == "/api" || p.startsWith("/api/") -> API
                 (p == "/v" || p.startsWith("/v/")) && (method == "GET" || method == "HEAD") -> LOOKUP
                 else -> null
@@ -97,7 +101,7 @@ enum class RateLimitRule(val perMinute: Int) {
 @Order(RateLimitFilter.ORDER)
 class RateLimitFilter(clock: Clock) : OncePerRequestFilter() {
     private val limiters = RateLimitRule.entries.associateWith {
-        FixedWindowLimiter(it.perMinute, RateLimitRule.WINDOW, clock)
+        FixedWindowLimiter(it.limit, it.window, clock)
     }
 
     override fun doFilterInternal(req: HttpServletRequest, res: HttpServletResponse, chain: FilterChain) {

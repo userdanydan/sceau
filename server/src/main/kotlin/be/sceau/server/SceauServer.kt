@@ -1,7 +1,8 @@
 package be.sceau.server
 
+import be.sceau.core.PublicationRules
+import be.sceau.core.PublishRequest
 import be.sceau.core.PublishedSeal
-import be.sceau.core.Retention
 import be.sceau.server.vault.SealVault
 import org.springframework.boot.autoconfigure.SpringBootApplication
 import org.springframework.boot.context.properties.ConfigurationProperties
@@ -43,15 +44,18 @@ fun main(args: Array<String>) {
 }
 
 /**
- * Secrets lus dans l'environnement. Validés au démarrage : un serveur lancé avec un jeton vide accepterait les
- * publications de n'importe qui, un serveur avec une clé faible ne protégerait rien.
+ * Secrets lus dans l'environnement. Validés au démarrage : un jeton d'administration vide laisserait n'importe qui
+ * retirer n'importe quel sceau, une clé faible ne protégerait rien.
+ *
+ * [adminToken] : jeton de l'administrateur du site (modération). Il ne sert plus à publier (publication ouverte depuis
+ * le 2026-10-11, voir [SealService.publish]) mais à retirer un sceau abusif signalé, quel que soit son code de retrait.
  */
 @ConfigurationProperties("app")
 // Pas de valeurs par défaut : avec des défauts partout, Kotlin génère un constructeur sans argument que Spring
 // préfère, et la validation ci-dessous verrait des secrets vides même quand la configuration les fournit.
-data class AppProperties(val masterKey: String, val publishToken: String) {
+data class AppProperties(val masterKey: String, val adminToken: String) {
     init {
-        require(publishToken.length >= MIN_TOKEN_LENGTH) { "SCEAU_PUBLISH_TOKEN must be set (at least $MIN_TOKEN_LENGTH characters)" }
+        require(adminToken.length >= MIN_TOKEN_LENGTH) { "SCEAU_ADMIN_TOKEN must be set (at least $MIN_TOKEN_LENGTH characters)" }
         require(masterKeyBytes().size >= SealVault.MIN_MASTER_KEY_BYTES) { "SCEAU_MASTER_KEY must be 32 random bytes in base64" }
     }
 
@@ -68,12 +72,19 @@ data class AppProperties(val masterKey: String, val publishToken: String) {
 @Repository
 class SealRepository(private val jdbc: JdbcClient) {
     /** Faux si la clé de recherche existe déjà : un sceau publié n'est jamais écrasé en silence. */
-    fun insert(sealed: SealVault.Sealed, expiresAt: Instant): Boolean = jdbc.sql(
+    fun insert(sealed: SealVault.Sealed, withdrawalMac: ByteArray, expiresAt: Instant): Boolean = jdbc.sql(
         """
-        insert into published_seal (lookup, nonce, ciphertext, expires_at) values (?, ?, ?, ?)
+        insert into published_seal (lookup, nonce, ciphertext, withdrawal_mac, expires_at) values (?, ?, ?, ?, ?)
         on conflict (lookup) do nothing
         """.trimIndent(),
-    ).params(listOf(sealed.lookup, sealed.nonce, sealed.ciphertext, OffsetDateTime.ofInstant(expiresAt, ZoneOffset.UTC))).update() == 1
+    ).params(listOf(sealed.lookup, sealed.nonce, sealed.ciphertext, withdrawalMac, OffsetDateTime.ofInstant(expiresAt, ZoneOffset.UTC))).update() == 1
+
+    /**
+     * Empreinte du code de retrait d'une ligne : null si la ligne n'existe pas, tableau vide si elle a été publiée avant
+     * les codes de retrait (seul l'administrateur peut alors la retirer).
+     */
+    fun withdrawalMac(lookup: String): ByteArray? = jdbc.sql("select withdrawal_mac from published_seal where lookup = ?")
+        .params(listOf(lookup)).query { rs, _ -> rs.getBytes("withdrawal_mac") ?: ByteArray(0) }.optional().orElse(null)
 
     /** Les lignes expirées ne sont jamais renvoyées, même avant le passage de la purge. */
     fun find(lookup: String, now: Instant): Pair<SealVault.Sealed, Instant>? = jdbc.sql(
@@ -110,17 +121,30 @@ class SealService(private val repo: SealRepository, private val vault: SealVault
     /** Issue d'une publication, traduite en code HTTP par la couche web (201, 409, 400). */
     enum class PublishResult { CREATED, ALREADY_PUBLISHED, INVALID }
 
+    /** Issue d'un retrait, traduite en code HTTP par la couche web (204, 403). */
+    enum class WithdrawResult { DONE, FORBIDDEN }
+
     data class Found(val seal: PublishedSeal, val expiresAt: Instant)
 
     /**
-     * Publie un sceau pour [retentionMonths] mois. Refusé (INVALID) si la durée sort de [Retention], si l'identifiant
-     * n'a pas la forme d'un [be.sceau.core.SealId] ou si le nom du signataire est vide.
+     * Publie un sceau pour la durée demandée. Ouvert à toute copie de l'appli, sans compte ni jeton : le nom affiché
+     * est de toute façon « déclaré » (la page le dit), et c'est le code de retrait qui réserve le retrait au publieur.
+     * Les abus sont bornés par la limitation de débit ([be.sceau.server.web.RateLimitRule.PUBLISH]) et retirés par
+     * l'administrateur sur signalement.
+     *
+     * Refusé (INVALID) si la demande sort de [PublicationRules], si l'identifiant n'a pas la forme d'un
+     * [be.sceau.core.SealId], ou si la date n'est pas un instant ISO-8601 : la page publique doit pouvoir l'afficher.
      */
-    fun publish(seal: PublishedSeal, retentionMonths: Int): PublishResult {
-        if (!Retention.isValid(retentionMonths) || !SEAL_ID.matches(seal.sealId) || seal.signerName.isBlank()) return PublishResult.INVALID
-        val expiresAt = OffsetDateTime.now(clock).plusMonths(retentionMonths.toLong()).toInstant()
-        return if (repo.insert(vault.seal(seal), expiresAt)) PublishResult.CREATED else PublishResult.ALREADY_PUBLISHED
+    fun publish(request: PublishRequest): PublishResult {
+        val seal = request.seal
+        if (!PublicationRules.isAcceptable(request) || !SEAL_ID.matches(seal.sealId) || !isInstant(seal.signedAt)) return PublishResult.INVALID
+        val expiresAt = OffsetDateTime.now(clock).plusMonths(request.retentionMonths.toLong()).toInstant()
+        val sealed = vault.seal(seal)
+        val inserted = repo.insert(sealed, vault.withdrawalMac(sealed.lookup, request.withdrawalCode), expiresAt)
+        return if (inserted) PublishResult.CREATED else PublishResult.ALREADY_PUBLISHED
     }
+
+    private fun isInstant(text: String) = runCatching { Instant.parse(text) }.isSuccess
 
     /** Le sceau publié et son échéance, ou null s'il n'existe pas, a expiré ou ne s'authentifie pas. */
     fun find(sealId: String): Found? {
@@ -129,9 +153,20 @@ class SealService(private val repo: SealRepository, private val vault: SealVault
         return vault.open(sealId, sealed)?.let { Found(it, expiresAt) }
     }
 
-    /** Retrait par le signataire (RGPD, droit à l'effacement) : la ligne, et donc le sceau, disparaissent. */
-    fun withdraw(sealId: String) {
-        repo.delete(vault.lookup(sealId))
+    /**
+     * Retrait (RGPD, droit à l'effacement ; ou modération) : la ligne, et donc le sceau, disparaissent.
+     *
+     * Permis à qui présente le code de retrait de ce sceau, ou à l'administrateur ([admin] vrai). Un sceau absent
+     * donne DONE : rien à retirer, et la réponse ne dit pas s'il a existé. Un mauvais code sur un sceau présent donne
+     * FORBIDDEN ; cela ne révèle rien de plus que sa page publique, que tout détenteur de l'identifiant voit déjà.
+     */
+    fun withdraw(sealId: String, code: String?, admin: Boolean): WithdrawResult {
+        val lookup = vault.lookup(sealId)
+        val stored = repo.withdrawalMac(lookup) ?: return WithdrawResult.DONE
+        val allowed = admin || (code != null && stored.isNotEmpty() && vault.withdrawalMatches(lookup, code, stored))
+        if (!allowed) return WithdrawResult.FORBIDDEN
+        repo.delete(lookup)
+        return WithdrawResult.DONE
     }
 
     /** Effacement « au fil de l'eau » : à chaque [PURGE_INTERVAL], les enregistrements arrivés à échéance sont supprimés. */

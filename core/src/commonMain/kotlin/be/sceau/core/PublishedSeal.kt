@@ -43,9 +43,65 @@ data class PublishedSeal(
 @Serializable
 enum class SealOrigin { APP, WEB }
 
-/** Demande de publication envoyée par l'appli du signataire : le sceau et la durée pendant laquelle la page peut exister. */
+/**
+ * Demande de publication envoyée par l'appli du signataire : le sceau, la durée pendant laquelle la page peut exister,
+ * et le code de retrait que l'appli vient de tirer au hasard pour ce sceau.
+ *
+ * Il n'y a ni compte ni jeton commun (décision du 2026-10-11) : n'importe quelle copie de l'appli peut publier. C'est
+ * le [withdrawalCode] qui fait du publieur le seul à pouvoir retirer *ce* sceau ensuite. Le serveur n'en garde qu'une
+ * empreinte (HMAC) : une base volée ne permet pas de retirer les sceaux des autres.
+ */
 @Serializable
-data class PublishRequest(val seal: PublishedSeal, val retentionMonths: Int = Retention.DEFAULT_MONTHS)
+data class PublishRequest(val seal: PublishedSeal, val retentionMonths: Int = Retention.DEFAULT_MONTHS, val withdrawalCode: String)
+
+/**
+ * Ce que le serveur accepte de publier. La page d'un sceau est publique : ces bornes empêchent qu'elle serve à
+ * afficher n'importe quoi de n'importe quelle taille, et qu'une date illisible fasse échouer son affichage.
+ */
+object PublicationRules {
+    /** Un nom complet, même long et composé, tient en 200 caractères ; au-delà ce n'est plus un nom. */
+    const val MAX_SIGNER_NAME = 200
+
+    /** La mention du cachet est une phrase courte (« Pour accord sous réserve ») ; 500 laisse de la marge. */
+    const val MAX_MENTION = 500
+
+    /**
+     * Forme du code de retrait : 26 caractères en base 32 de Crockford, soit 130 bits tirés au hasard par l'appli.
+     * Impossible à deviner, même avec la limite de débit très large d'un attaquant patient.
+     */
+    val WITHDRAWAL_CODE = Regex("^[0-9A-HJKMNP-TV-Z]{26}$")
+
+    /** Octets aléatoires à fournir à [withdrawalCode] : 17 octets = 136 bits, dont 130 servent (26 × 5). */
+    const val WITHDRAWAL_RANDOM_BYTES = 17
+
+    /**
+     * Code de retrait tiré de [random] (que l'appelant prend dans un générateur cryptographique : core n'a pas
+     * d'aléa, il reste sans API propre à une plateforme). Même alphabet que les identifiants : lisible et recopiable.
+     */
+    fun withdrawalCode(random: ByteArray): String = SealId.base32(random, 26)
+
+    /** Empreinte de document : exactement un SHA-256 en hexadécimal minuscule, ou rien. */
+    val DOCUMENT_SHA256 = Regex("^[0-9a-f]{64}$")
+
+    /**
+     * Vrai si le texte ne contient que des caractères visibles et des espaces simples. Refusés : caractères de contrôle
+     * (retours à la ligne, tabulations…) et de mise en forme invisibles (catégorie Unicode Cf : marques de direction
+     * bidi, espaces sans largeur), qui permettraient d'afficher sur une page publique un nom qui n'est pas celui qu'on
+     * lit (inverser l'ordre des lettres, cacher un mot).
+     */
+    fun isPlainText(text: String): Boolean = text.none { it.isISOControl() || it.category == CharCategory.FORMAT }
+
+    /** Vrai si la demande peut être publiée telle quelle (la date est contrôlée par le serveur, qui sait la lire). */
+    fun isAcceptable(request: PublishRequest): Boolean {
+        val s = request.seal
+        return Retention.isValid(request.retentionMonths) &&
+            WITHDRAWAL_CODE.matches(request.withdrawalCode) &&
+            s.signerName.isNotBlank() && s.signerName.length <= MAX_SIGNER_NAME && isPlainText(s.signerName) &&
+            s.mentionText.length <= MAX_MENTION && isPlainText(s.mentionText) &&
+            // Sans cette forme, ce champ libre ferait de chaque ligne un stockage de 64 Ko au choix de l'anonyme.
+            (s.documentSha256 == null || DOCUMENT_SHA256.matches(s.documentSha256))
+    }
+}
 
 /**
  * Durée pendant laquelle un sceau publié reste en ligne (RGPD art. 5.1.e, limitation de la conservation). Le

@@ -22,7 +22,7 @@ class ProductTest {
 
     @Test
     fun `le contact du produit est défini une seule fois et complet`() {
-        assertEquals("Dan", Product.CONTACT_NAME)
+        assertEquals("Daniel Dan", Product.CONTACT_NAME)
         assert("@" in Product.CONTACT_EMAIL)
     }
 }

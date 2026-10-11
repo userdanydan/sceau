@@ -1,4 +1,4 @@
 # Secrets de test uniquement (jamais utilisés ailleurs).
 app:
   master-key: "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8="
-  publish-token: "jeton-de-test-suffisamment-long-0123456789"
+  admin-token: "jeton-de-test-suffisamment-long-0123456789"

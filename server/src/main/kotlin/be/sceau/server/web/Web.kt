@@ -38,34 +38,42 @@ import java.time.format.FormatStyle
 import java.util.Locale
 
 /**
- * API de publication utilisée par l'appli bureau (`SealPublisher`). Authentifiée par un jeton « Bearer » comparé en
- * temps constant. Les réponses ne portent aucun détail qui aiderait à deviner quels sceaux existent.
+ * API de publication utilisée par l'appli bureau (`SealPublisher`).
+ *
+ * - Publier est ouvert, sans authentification (décision du 2026-10-11 : l'appli est distribuée au public, un jeton
+ *   commun à toutes les copies ne protégerait rien). La limitation de débit et [be.sceau.core.PublicationRules] bornent
+ *   les abus ; le corps est plafonné à 64 Ko par Caddy avant même d'atteindre ce contrôleur.
+ * - Retirer exige `Authorization: Bearer <code>` : le code de retrait de ce sceau, ou le jeton d'administration
+ *   (modération), comparés en temps constant.
+ *
+ * Les réponses ne portent aucun détail qui aiderait à deviner quels sceaux existent.
  */
 @RestController
 @RequestMapping("/api/seals")
 class SealApi(private val service: SealService, private val props: AppProperties) {
 
     @PostMapping(consumes = [MediaType.APPLICATION_JSON_VALUE])
-    fun publish(@RequestHeader("Authorization", required = false) auth: String?, @RequestBody req: PublishRequest): ResponseEntity<Unit> {
-        if (!authorized(auth)) return ResponseEntity.status(HttpStatus.UNAUTHORIZED).build()
-        return when (service.publish(req.seal, req.retentionMonths)) {
-            SealService.PublishResult.CREATED -> ResponseEntity.status(HttpStatus.CREATED).build()
-            SealService.PublishResult.ALREADY_PUBLISHED -> ResponseEntity.status(HttpStatus.CONFLICT).build()
-            SealService.PublishResult.INVALID -> ResponseEntity.badRequest().build()
+    fun publish(@RequestBody req: PublishRequest): ResponseEntity<Unit> = when (service.publish(req)) {
+        SealService.PublishResult.CREATED -> ResponseEntity.status(HttpStatus.CREATED).build()
+        SealService.PublishResult.ALREADY_PUBLISHED -> ResponseEntity.status(HttpStatus.CONFLICT).build()
+        SealService.PublishResult.INVALID -> ResponseEntity.badRequest().build()
+    }
+
+    /** 204 si le sceau est retiré ou n'existait pas ; 401 sans code ; 403 si le code ne correspond pas. */
+    @DeleteMapping("/{sealId}")
+    fun withdraw(@RequestHeader("Authorization", required = false) auth: String?, @PathVariable sealId: String): ResponseEntity<Unit> {
+        // Le préfixe « Bearer » est exigé : un en-tête mal formé est refusé plutôt que deviné.
+        val secret = auth?.takeIf { it.startsWith(BEARER) }?.removePrefix(BEARER)?.trim()?.takeIf { it.isNotEmpty() }
+            ?: return ResponseEntity.status(HttpStatus.UNAUTHORIZED).build()
+        val admin = SealVault.sameSecret(secret, props.adminToken)
+        return when (service.withdraw(sealId, secret, admin)) {
+            SealService.WithdrawResult.DONE -> ResponseEntity.noContent().build()
+            SealService.WithdrawResult.FORBIDDEN -> ResponseEntity.status(HttpStatus.FORBIDDEN).build()
         }
     }
 
-    /** Idempotent : 204 que le sceau ait existé ou non, pour que la réponse ne révèle rien. */
-    @DeleteMapping("/{sealId}")
-    fun withdraw(@RequestHeader("Authorization", required = false) auth: String?, @PathVariable sealId: String): ResponseEntity<Unit> {
-        if (!authorized(auth)) return ResponseEntity.status(HttpStatus.UNAUTHORIZED).build()
-        service.withdraw(sealId)
-        return ResponseEntity.noContent().build()
-    }
-
-    private fun authorized(header: String?): Boolean {
-        val token = header?.removePrefix("Bearer ")?.trim() ?: return false
-        return SealVault.sameSecret(token, props.publishToken)
+    private companion object {
+        const val BEARER = "Bearer "
     }
 }
 
@@ -74,7 +82,7 @@ class SealApi(private val service: SealService, private val props: AppProperties
  * après un scan, elle doit donc être légère et immédiate (pas de bundle Wasm, aucun JavaScript).
  */
 @RestController
-class Pages(private val service: SealService) {
+class Pages(private val service: SealService, private val downloads: DownloadCatalog) {
     // Les dates sont affichées à l'heure belge, celle du signataire, quel que soit le fuseau du serveur (UTC en conteneur).
     private val zone = ZoneId.of("Europe/Brussels")
 
@@ -88,6 +96,7 @@ class Pages(private val service: SealService) {
      */
     private fun homePage(t: Tr, error: String?): String = page(t, t(K.WEB_TITLE), titleTag = (error?.let { t(K.WEB_ERROR_PREFIX) + " " } ?: "") + t(K.WEB_TITLE)) {
         p { +t(K.WEB_HOME_INTRO) }
+        p { a("/telecharger") { +t(K.WEB_HOME_DOWNLOAD) } }
         error?.let { p("error") { id = "id-error"; attributes["role"] = "alert"; +it } }
         form(action = "/V", method = FormMethod.get) {
             label {
@@ -149,6 +158,9 @@ class Pages(private val service: SealService) {
             p { +t(K.WEB_SEAL_COMPARE) }
             p { a("/verifier") { +t(K.WEB_VERIFY_LINK) } }
             p("muted") { +t(K.WEB_SEAL_KEPT_UNTIL, formatDate(found.expiresAt, t)) }
+            // Signalement (usurpation, contenu illicite) : un courriel prérempli plutôt qu'un formulaire, pour que le
+            // site ne stocke rien de plus. Champs inspirés de l'art. 16 du DSA, appliqué volontairement.
+            p("muted") { a(reportLink(t, s.sealId)) { +t(K.WEB_SEAL_REPORT) } }
         }
     }
 
@@ -157,6 +169,96 @@ class Pages(private val service: SealService) {
      * et à qui s'adresser. Les textes décrivent le fonctionnement réel : toute modification de traitement
      * (journal, cookie, tiers…) doit s'y refléter et dans docs/rgpd.md. Responsable et contact : [Product], seule source.
      */
+    /**
+     * Page de téléchargement : ce que fait Sceau et ce qu'il n'est pas, les installateurs de la dernière version avec
+     * leur empreinte SHA-256 (les installateurs ne sont pas signés par Apple ni Microsoft : l'empreinte est le seul
+     * moyen pour le visiteur de vérifier ce qu'il ouvre), le mode d'emploi avec la carte eID, et les fichiers exigés par
+     * la LGPL de DSS. Les textes viennent tous d'i18n ; les fichiers, du manifeste ([DownloadCatalog]).
+     */
+    @GetMapping("/telecharger", produces = [MediaType.TEXT_HTML_VALUE])
+    fun download(req: HttpServletRequest): String {
+        val t = tr(req)
+        val manifest = downloads.current()
+        fun files(kinds: Set<String>) = manifest?.files.orEmpty().filter { it.kind in kinds }
+        return page(t, t(K.DL_TITLE)) {
+            h2 { +t(K.DL_WHAT_TITLE) }; p { +t(K.DL_WHAT_BODY) }
+            h2 { +t(K.DL_NOT_TITLE) }; p { +t(K.DL_NOT_BODY) }
+            val installers = files(setOf("mac", "windows", "linux"))
+            if (manifest == null || installers.isEmpty()) {
+                h2 { +t(K.DL_TITLE) }; p { +t(K.DL_FILES_NONE) }
+            } else {
+                h2 { +t(K.DL_FILES_TITLE, manifest.version) }
+                p("warning") { +t(K.DL_UNSIGNED) }
+                fileList(t, installers) { f -> t(K.DL_FILE_LINE, t(osLabel(f.kind)), megabytes(f.bytes)) }
+                p("muted") { +t(K.DL_ACCEPT); +" "; a("/conditions") { +t(K.WEB_FOOTER_LINKS_TERMS) } }
+            }
+            h2 { +t(K.DL_GUIDE_TITLE) }
+            h3 { +t(K.DL_NEED_TITLE) }; p { +t(K.DL_NEED_BODY) }
+            listOf(
+                K.DL_STEP1_TITLE to K.DL_STEP1_BODY, K.DL_STEP2_TITLE to K.DL_STEP2_BODY, K.DL_STEP3_TITLE to K.DL_STEP3_BODY,
+                K.DL_STEP4_TITLE to K.DL_STEP4_BODY, K.DL_STEP5_TITLE to K.DL_STEP5_BODY, K.DL_STEP6_TITLE to K.DL_STEP6_BODY,
+            ).forEach { (title, body) ->
+                h3 { +t(title) }; p { +t(body) }
+                // Avertissement sur le numéro de registre national, juste après l'étape qui signe avec la carte.
+                if (title == K.DL_STEP4_TITLE) p("warning") { +t(K.DL_STEP4_WARN) }
+            }
+            p { +t(K.DL_DEMO) }
+            h3 { +t(K.DL_TROUBLE_TITLE) }; p { +t(K.DL_TROUBLE_BODY) }
+            h2 { +t(K.DL_LEGAL_TITLE) }; p { +t(K.DL_LEGAL_BODY) }
+            files(setOf("lgpl", "dss-source")).takeIf { it.isNotEmpty() }?.let { legal -> fileList(t, legal) { it.name } }
+        }
+    }
+
+    /** Liste de fichiers téléchargeables, chacun avec son empreinte SHA-256 juste en dessous. */
+    private fun DIV.fileList(t: Tr, list: List<DownloadFile>, label: (DownloadFile) -> String) = ul {
+        list.forEach { f ->
+            li {
+                a(DownloadCatalog.PUBLIC_PATH + f.name) { +label(f) }; br
+                small { code { +t(K.DL_SHA, f.sha256) } }
+            }
+        }
+    }
+
+    private fun osLabel(kind: String) = when (kind) {
+        "mac" -> K.DL_OS_MAC
+        "windows" -> K.DL_OS_WINDOWS
+        else -> K.DL_OS_LINUX
+    }
+
+    /** Taille affichée en Mo, une décimale : assez pour juger d'un téléchargement. */
+    private fun megabytes(bytes: Long) = "%.1f".format(Locale.ROOT, bytes / 1_000_000.0)
+
+    /**
+     * Conditions d'utilisation et mentions légales (éditeur, licence, absence de garantie, limitation de
+     * responsabilité, règles de publication, signalement, droit applicable). Textes proposés par la qualification
+     * réglementaire du 2026-10-11 (docs/qualification-reglementaire.md) ; éditeur et contact : [Product], seule source.
+     */
+    @GetMapping("/conditions", produces = [MediaType.TEXT_HTML_VALUE])
+    fun terms(req: HttpServletRequest): String {
+        val t = tr(req)
+        return page(t, t(K.TERMS_TITLE)) {
+            p("muted") { +t(K.TERMS_VERSION, Product.TERMS_DATE) }
+            listOf(
+                K.TERMS_EDITOR_TITLE to t(K.TERMS_EDITOR_BODY, Product.CONTACT_NAME, Product.CONTACT_EMAIL),
+                K.TERMS_LICENCE_TITLE to t(K.TERMS_LICENCE_BODY),
+                K.TERMS_WARRANTY_TITLE to t(K.TERMS_WARRANTY_BODY),
+                K.TERMS_LIABILITY_TITLE to t(K.TERMS_LIABILITY_BODY),
+                K.TERMS_YOURS_TITLE to t(K.TERMS_YOURS_BODY),
+                K.TERMS_PUBLISH_TITLE to t(K.TERMS_PUBLISH_BODY),
+                K.TERMS_REPORT_TITLE to t(K.TERMS_REPORT_BODY, Product.CONTACT_EMAIL),
+                K.TERMS_LAW_TITLE to t(K.TERMS_LAW_BODY),
+            ).forEach { (title, body) -> h2 { +t(title) }; p { +body } }
+            p { a("/confidentialite") { +t(K.WEB_PRIVACY_LINK) } }
+        }
+    }
+
+    /** `mailto:` prérempli pour signaler une page de sceau ; sujet et corps encodés pour l'URL (RFC 6068). */
+    private fun reportLink(t: Tr, sealId: String): String {
+        fun enc(s: String) = java.net.URLEncoder.encode(s, Charsets.UTF_8).replace("+", "%20")
+        val page = Product.SITE_URL + "/V/" + sealId
+        return "mailto:${Product.CONTACT_EMAIL}?subject=${enc(t(K.WEB_SEAL_REPORT_SUBJECT, sealId))}&body=${enc(t(K.WEB_SEAL_REPORT_BODY, page))}"
+    }
+
     @GetMapping("/confidentialite", produces = [MediaType.TEXT_HTML_VALUE])
     fun privacy(req: HttpServletRequest): String {
         val t = tr(req)
@@ -230,11 +332,15 @@ class Pages(private val service: SealService) {
             checks?.let { list ->
                 h2 { +t(K.WEB_VERIFY_RESULTS) }
                 if (list.isEmpty()) p { +t(K.VERIFY_NONE) }
+                // Avant le détail : chaque signature peut être « intacte » alors que le document a été complété après.
+                if (PadesVerifier.modifiedAfterLastSignature(list)) p("error") { attributes["role"] = "alert"; +t(K.VERIFY_MODIFIED_AFTER) }
                 list.forEach { c ->
                     div("check") {
                         // Intégrité (toujours contrôlée) et origine du certificat (jamais vérifiée ici) sont des
                         // lignes distinctes : le nom n'est jamais présenté comme une identité garantie (voir TrustDisplay).
                         if (c.intact) p("ok") { +t(K.VERIFY_INTACT) } else p("error") { +t(K.VERIFY_BROKEN) }
+                        // Normal pour la 1re signature d'un document signé deux fois, mais à dire : elle ne couvre pas la fin.
+                        if (c.intact && !c.coversWholeDocument) p("warning") { +t(K.VERIFY_EARLIER_VERSION) }
                         p { +t(K.VERIFY_SIGNER, c.signerName) }
                         p(if (c.trusted) "ok" else "warning") { +t(TrustDisplay.messageKey(c.trusted)) }
                         p("muted") { +t(K.VERIFY_INDICATION, c.indication) }
@@ -267,13 +373,22 @@ class Pages(private val service: SealService) {
                     div { body(t) }
                 }
                 footer {
-                    p { +t(K.WEB_FOOTER_INDEPENDENT, Product.LICENSE_SPDX) }
+                    p { +t(K.WEB_FOOTER_INDEPENDENT) }
+                    p {
+                        a("/telecharger") { +t(K.WEB_FOOTER_LINKS_DOWNLOAD) }; +" · "
+                        a("/conditions") { +t(K.WEB_FOOTER_LINKS_TERMS) }
+                    }
                     p {
                         +t(K.WEB_FOOTER_CONTACT, Product.CONTACT_NAME); +" "
                         a("mailto:${Product.CONTACT_EMAIL}") { +Product.CONTACT_EMAIL }
                     }
                     p { +t(K.WEB_FOOTER_SCOPE) }
-                    p { +t(K.WEB_FOOTER_COMPLIANCE, Conformity.MODEL, Conformity.CHECK_DATE, Conformity.RGPD_OPEN_HIGH + Conformity.RGPD_OPEN_MEDIUM + Conformity.RGPD_OPEN_MINOR) }
+                    p {
+                        // Valeurs de Conformity (docs/conformite.md) : changées seulement après un passage réel des agents.
+                        val rgpd = Conformity.RGPD_OPEN_HIGH + Conformity.RGPD_OPEN_MEDIUM + Conformity.RGPD_OPEN_MINOR
+                        val security = Conformity.SECURITY_OPEN_CRITICAL + Conformity.SECURITY_OPEN_HIGH + Conformity.SECURITY_OPEN_MEDIUM + Conformity.SECURITY_OPEN_MINOR
+                        +t(K.WEB_FOOTER_COMPLIANCE, Conformity.MODEL, Conformity.CHECK_DATE, rgpd, security, Conformity.SECURITY_OPEN_CRITICAL + Conformity.SECURITY_OPEN_HIGH)
+                    }
                     p { +t(K.WEB_PRIVACY); +" "; a("/confidentialite") { +t(K.WEB_PRIVACY_LINK) } }
                 }
             }

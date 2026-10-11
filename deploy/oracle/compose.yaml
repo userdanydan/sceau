@@ -31,9 +31,13 @@ services:
       SCEAU_DB_USER: sceau
       SCEAU_DB_PASSWORD: ${SCEAU_DB_PASSWORD}
       SCEAU_MASTER_KEY: ${SCEAU_MASTER_KEY:?.env manquant}
-      SCEAU_PUBLISH_TOKEN: ${SCEAU_PUBLISH_TOKEN:?.env manquant}
+      SCEAU_ADMIN_TOKEN: ${SCEAU_ADMIN_TOKEN:?.env manquant}
       # Derrière Caddy : l'adresse du client vient de X-Forwarded-For (utilisée seulement pour limiter le débit).
       SERVER_FORWARD_HEADERS_STRATEGY: native
+      # Manifeste des installateurs pour la page Télécharger (DownloadCatalog) ; le serveur ne fait que le lire.
+      SCEAU_DOWNLOADS_DIR: /downloads
+    volumes:
+      - /opt/sceau/downloads:/downloads:ro
     read_only: true
     tmpfs: [/tmp]
     restart: unless-stopped
@@ -49,6 +53,8 @@ services:
       - "443:443"
     volumes:
       - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      # Installateurs et fichiers de licence déposés par le pipeline de publication, servis sous /telechargements/.
+      - /opt/sceau/downloads:/srv/downloads:ro
       - caddy-data:/data      # certificats Let's Encrypt (à conserver : sinon redemande à chaque redémarrage)
       - caddy-config:/config
     restart: unless-stopped

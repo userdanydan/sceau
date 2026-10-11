@@ -41,14 +41,37 @@ sealed interface SigningKeySource {
  */
 class EidCard(private val pin: () -> CharArray?) : SigningKeySource {
     override fun open(): SignatureTokenConnection {
-        check(File(MIDDLEWARE).exists()) { "eID middleware not found at $MIDDLEWARE" }
-        return Pkcs11SignatureToken(MIDDLEWARE, PasswordInputCallback { pin() ?: throw PinCancelledException() })
+        val library = middleware() ?: error("eID middleware not found (${candidates().joinToString()})")
+        return Pkcs11SignatureToken(library, PasswordInputCallback { pin() ?: throw PinCancelledException() })
     }
 
     companion object {
-        /** Emplacement fixe de la bibliothèque installée par le middleware eID sur macOS (Windows/Linux : autre chemin). */
-        const val MIDDLEWARE = "/Library/Belgium Identity Card/Pkcs11/libbeidpkcs11.dylib"
-        fun isMiddlewareInstalled() = File(MIDDLEWARE).exists()
+        /**
+         * Où le logiciel eID officiel (eid.belgium.be) installe sa bibliothèque PKCS#11, par système. Ce sont les
+         * emplacements fixes de ses installateurs : on ne cherche jamais ailleurs, en particulier pas dans un dossier
+         * modifiable par l'utilisateur, d'où une bibliothèque piégée pourrait être chargée dans l'appli.
+         *  - macOS : le paquet officiel ;
+         *  - Windows : l'installateur 64 bits copie la DLL dans System32 ;
+         *  - Linux : le paquet `eid-mw` (Debian/Ubuntu : dossier multi-architecture ; Fedora/openSUSE : lib64).
+         */
+        fun candidates(osName: String = System.getProperty("os.name")): List<String> = osName.lowercase().let { os ->
+            when {
+                os.contains("mac") || os.contains("darwin") -> listOf("/Library/Belgium Identity Card/Pkcs11/libbeidpkcs11.dylib")
+                os.contains("win") -> listOf("C:\\Windows\\System32\\beidpkcs11.dll")
+                else -> listOf(
+                    "/usr/lib/x86_64-linux-gnu/libbeidpkcs11.so.0",
+                    "/usr/lib/aarch64-linux-gnu/libbeidpkcs11.so.0",
+                    "/usr/lib64/libbeidpkcs11.so.0",
+                    "/usr/lib/libbeidpkcs11.so.0",
+                )
+            }
+        }
+
+        /** La première bibliothèque installée, ou null si le logiciel eID n'est pas installé. */
+        fun middleware(osName: String = System.getProperty("os.name"), exists: (String) -> Boolean = { File(it).exists() }): String? =
+            candidates(osName).firstOrNull(exists)
+
+        fun isMiddlewareInstalled() = middleware() != null
     }
 }
 

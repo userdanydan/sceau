@@ -3,6 +3,7 @@ package be.sceau.desktop
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import be.sceau.core.Product
 import be.sceau.core.Mention
 import be.sceau.core.PageSize
 import be.sceau.core.Placement
@@ -49,7 +50,10 @@ interface Settings {
     fun put(key: String, value: String)
 }
 
-/** Préférences Java de l'utilisateur (sur macOS : ~/Library/Preferences), jamais pour un secret (voir [SecretStore]). */
+/**
+ * Préférences Java de l'utilisateur (macOS : ~/Library/Preferences ; Windows : registre HKCU ; Linux : ~/.java),
+ * jamais pour un secret.
+ */
 class MacPreferences : Settings {
     private val prefs = Preferences.userRoot().node("be/sceau")
     override fun get(key: String): String? = prefs.get(key, null)
@@ -74,7 +78,7 @@ class SealController(
     private val io: CoroutineDispatcher = Dispatchers.IO,
     private val demoKey: SigningKeySource = DemoKey(),
     private val publisher: SealPublisher = SealPublisher(),
-    private val secrets: SecretStore = if (MacKeychain.isAvailable()) MacKeychain() else MemorySecret(),
+    private val newWithdrawalCode: () -> String = SealPublisher::newWithdrawalCode,
 ) {
     var tr by mutableStateOf(Tr.forLocale(settings.get(LANGUAGE) ?: java.util.Locale.getDefault().toLanguageTag()))
         private set
@@ -140,8 +144,14 @@ class SealController(
     var publishEnabled by mutableStateOf(settings.get(PUBLISH) == "true"); private set
     var retentionMonths by mutableStateOf(settings.get(RETENTION)?.toIntOrNull()?.takeIf(Retention::isValid) ?: Retention.DEFAULT_MONTHS)
         private set
-    var hasPublishToken by mutableStateOf(secrets.read() != null); private set
     var publishMessage by mutableStateOf<String?>(null); private set
+
+    /**
+     * Conditions d'utilisation acceptées, pour leur version en vigueur ([Product.TERMS_DATE]) : une nouvelle version
+     * des conditions redemande l'accord. Publier une page publique n'est possible qu'après cet accord, parce que les
+     * conditions fixent ce qui est interdit (publier au nom d'autrui) et ce que l'éditeur ne garantit pas.
+     */
+    var termsAccepted by mutableStateOf(settings.get(TERMS) == Product.TERMS_DATE); private set
 
     /** PIN remis à la carte pendant la signature en cours : effacés de la mémoire dès qu'elle se termine. */
     private val pinsInUse = mutableListOf<CharArray>()
@@ -156,16 +166,15 @@ class SealController(
         settings.put(PUBLISH, enabled.toString())
     }
 
+    fun acceptTerms(accepted: Boolean) {
+        termsAccepted = accepted
+        settings.put(TERMS, if (accepted) Product.TERMS_DATE else "")
+    }
+
     fun setRetention(months: Int) {
         if (!Retention.isValid(months)) return
         retentionMonths = months
         settings.put(RETENTION, months.toString())
-    }
-
-    /** Le jeton va au trousseau, jamais dans les préférences ; une valeur vide l'efface. */
-    fun savePublishToken(token: String) {
-        secrets.write(token.trim().ifEmpty { null })
-        hasPublishToken = secrets.read() != null
     }
 
     /** Le dernier sceau signé est-il actuellement publié (d'après le registre) ? */
@@ -175,12 +184,16 @@ class SealController(
         return workflow.registry.all().any { it.sealId == id && it.published }
     }
 
-    /** Retrait de la page de vérification (droit à l'effacement) ; le PDF signé, lui, reste valide. */
+    /**
+     * Retrait de la page de vérification (droit à l'effacement) ; le PDF signé, lui, reste valide. Le code de retrait
+     * vient du registre : sans lui (sceau publié avant les codes de retrait), seul le contact du site peut le retirer.
+     */
     fun withdrawLast() {
         val result = lastResult ?: return
-        val token = secrets.read() ?: run { publishMessage = tr(K.PUBLISH_TOKEN_MISSING); return }
+        val code = workflow.registry.find(result.record.sealId)?.withdrawalCode
+            ?: run { publishMessage = tr(K.WITHDRAW_NO_CODE, Product.CONTACT_EMAIL); return }
         scope.launch {
-            val outcome = withContext(io) { publisher.withdraw(verificationBase, token, result.record.sealId) }
+            val outcome = withContext(io) { publisher.withdraw(verificationBase, result.record.sealId, code) }
             publishMessage = if (outcome == SealPublisher.Outcome.OK) {
                 workflow.registry.markPublished(result.record.sealId, false)
                 tr(K.WITHDRAW_OK)
@@ -369,7 +382,11 @@ class SealController(
                 }
                 lastResult = output
                 signedFile = target
-                publishMessage = if (publishEnabled) publish(output) else null
+                publishMessage = when {
+                    !publishEnabled -> null
+                    !termsAccepted -> tr(K.PUBLISH_TERMS_REQUIRED)
+                    else -> publish(output)
+                }
                 checks = withContext(io) { PadesVerifier.verify(output.signedPdf) }
             } catch (e: Throwable) {
                 val key = SigningErrors.messageKey(e)
@@ -417,16 +434,22 @@ class SealController(
         }
     }
 
-    /** Publie le sceau qui vient d'être signé ; un échec n'annule pas la signature, il est seulement signalé. */
+    /**
+     * Publie le sceau qui vient d'être signé, avec un code de retrait neuf gardé dans le registre local ; un échec
+     * n'annule pas la signature, il est seulement signalé.
+     */
     private suspend fun publish(output: SealWorkflow.Output): String {
-        val token = secrets.read() ?: return tr(K.PUBLISH_TOKEN_MISSING)
-        val outcome = withContext(io) { publisher.publish(verificationBase, token, output.publishable, retentionMonths) }
-        if (outcome == SealPublisher.Outcome.OK) workflow.registry.markPublished(output.record.sealId, true)
+        val code = newWithdrawalCode()
+        val outcome = withContext(io) { publisher.publish(verificationBase, output.publishable, retentionMonths, code) }
+        // Même calcul que le serveur (mois civils depuis maintenant, en UTC) : à quelques secondes près, la date à
+        // laquelle la page disparaît, et donc le code de retrait avec elle.
+        val until = java.time.OffsetDateTime.now(java.time.ZoneOffset.UTC).plusMonths(retentionMonths.toLong()).toInstant()
+        if (outcome == SealPublisher.Outcome.OK) workflow.registry.markPublished(output.record.sealId, true, code, until)
         return if (outcome == SealPublisher.Outcome.OK) tr(K.PUBLISH_OK, retentionMonths) else tr(publishErrorKey(outcome))
     }
 
     private fun publishErrorKey(o: SealPublisher.Outcome) = when (o) {
-        SealPublisher.Outcome.UNAUTHORIZED -> K.PUBLISH_FAILED_UNAUTHORIZED
+        SealPublisher.Outcome.FORBIDDEN -> K.WITHDRAW_FAILED_FORBIDDEN
         SealPublisher.Outcome.ALREADY_PUBLISHED -> K.PUBLISH_FAILED_CONFLICT
         SealPublisher.Outcome.UNREACHABLE -> K.PUBLISH_FAILED_UNREACHABLE
         else -> K.PUBLISH_FAILED_REJECTED
@@ -437,8 +460,11 @@ class SealController(
     }.getOrDefault(false)
 
     companion object {
-        /** Le site de vérification en boucle locale (docker compose) ; à remplacer par l'adresse publique en prod. */
-        const val DEFAULT_BASE_URL = "http://localhost:8080"
+        /**
+         * Le site de vérification public ([Product.SITE_URL]). Modifiable dans les réglages, par exemple pour la boucle
+         * locale (`http://localhost:8080`, docker compose).
+         */
+        const val DEFAULT_BASE_URL = Product.SITE_URL
 
         /** Affiché sur le tampon d'aperçu : le vrai identifiant n'est connu qu'une fois le document définitif. */
         private const val PREVIEW_SEAL_ID = "XXXXXXXXXXXX"
@@ -448,6 +474,7 @@ class SealController(
         private const val DRAWING = "drawing"
         private const val PUBLISH = "publish"
         private const val RETENTION = "retentionMonths"
+        private const val TERMS = "termsAccepted"
         private const val STAMP_SCALE = "stampScale"
 
         /** Mémorise que l'avertissement « certificat eID dans le PDF » a été lu, pour ne pas le répéter à chaque signature. */

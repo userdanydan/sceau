@@ -95,6 +95,7 @@ import be.sceau.core.ReservationType
 import be.sceau.core.i18n.K
 import be.sceau.desktop.KeyChoice
 import be.sceau.desktop.SealController
+import be.sceau.signing.PadesVerifier
 import be.sceau.signing.EidCard
 import java.awt.FileDialog
 import java.awt.Frame
@@ -238,16 +239,16 @@ private fun PublicationSection(c: SealController) {
     }
     if (c.publishEnabled) {
         Hint(c.tr(K.PUBLISH_HELP))
-        var token by remember { mutableStateOf("") }
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            OutlinedTextField(
-                token, { token = it }, Modifier.weight(1f), singleLine = true,
-                label = { Text(c.tr(K.PUBLISH_TOKEN)) }, visualTransformation = PasswordVisualTransformation(),
-            )
-            // Le champ est vidé dès l'enregistrement : le jeton ne reste pas affiché ni en mémoire de l'écran.
-            OutlinedButton(enabled = token.isNotBlank(), onClick = { c.savePublishToken(token); token = "" }) { Text(c.tr(K.PUBLISH_TOKEN_SAVE)) }
+        // Avant de publier : ce qui devient public, que rien n'est vérifié, et l'interdiction de publier pour autrui.
+        Hint(c.tr(K.PUBLISH_WARNING), MaterialTheme.colorScheme.error)
+        Row(
+            Modifier.toggleable(c.termsAccepted, role = Role.Checkbox, onValueChange = c::acceptTerms).padding(vertical = 2.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            androidx.compose.material3.Checkbox(c.termsAccepted, onCheckedChange = null)
+            Spacer(Modifier.width(6.dp))
+            Text(c.tr(K.PUBLISH_ACCEPT_TERMS, be.sceau.core.Product.SITE_URL + "/conditions"))
         }
-        if (c.hasPublishToken) Hint(c.tr(K.PUBLISH_TOKEN_SAVED))
         Text(c.tr(K.PUBLISH_RETENTION))
         Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
             Retention.CHOICES.forEach { m -> Choice(c.retentionMonths == m, c.tr(K.PUBLISH_RETENTION_MONTHS, m)) { c.setRetention(m) } }
@@ -306,15 +307,20 @@ private fun ResultSection(c: SealController) {
         }
     }
     c.checks?.let { checks ->
-        Card(Modifier.fillMaxWidth().announced(assertive = checks.any { !it.intact })) {
+        val modifiedAfter = PadesVerifier.modifiedAfterLastSignature(checks)
+        Card(Modifier.fillMaxWidth().announced(assertive = modifiedAfter || checks.any { !it.intact })) {
             Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text(c.tr(K.VERIFY_TITLE), fontWeight = FontWeight.SemiBold)
                 if (checks.isEmpty()) Text(c.tr(K.VERIFY_NONE))
+                // Avant le détail des signatures : chacune peut être « intacte » alors que le document a été complété.
+                if (modifiedAfter) Text(c.tr(K.VERIFY_MODIFIED_AFTER), color = MaterialTheme.colorScheme.error, fontWeight = FontWeight.SemiBold)
                 val dateFormat = DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT, java.util.Locale.of(c.tr.language, "BE"))
                 checks.forEach { check ->
                     // Deux informations distinctes : l'intégrité (toujours contrôlée) et l'origine du certificat (jamais vérifiée ici).
                     if (check.intact) Text(c.tr(K.VERIFY_INTACT))
                     else Text(c.tr(K.VERIFY_BROKEN), color = MaterialTheme.colorScheme.error, fontWeight = FontWeight.SemiBold)
+                    // Normal pour la 1re signature d'un document signé deux fois, mais à dire : elle ne couvre pas la fin.
+                    if (check.intact && !check.coversWholeDocument) Hint(c.tr(K.VERIFY_EARLIER_VERSION))
                     Hint(c.tr(K.VERIFY_SIGNER, check.signerName))
                     // « Reconnu » en ton neutre ; « non vérifié » en couleur d'alerte.
                     Hint(c.tr(TrustDisplay.messageKey(check.trusted)), if (check.trusted) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.error)
@@ -526,8 +532,8 @@ private fun EidNoticeDialog(c: SealController) {
     )
 }
 
-/** Où le registre local est écrit (SealRegistry.default) : dit à l'utilisateur, par transparence. */
-private const val REGISTRY_PATH = "~/Library/Application Support/Sceau/seals.json"
+/** Où le registre local est écrit (SealRegistry.default, selon le système) : dit à l'utilisateur, par transparence. */
+private val REGISTRY_PATH: String = be.sceau.desktop.SealRegistry.defaultFile().path
 
 /**
  * Écran « À propos » : version, ce que valent la signature et la vérification, réseau et données, contact, licences,
@@ -560,7 +566,11 @@ private fun AboutDialog(c: SealController, onClose: () -> Unit) {
                 Text(c.tr(K.ABOUT_CONTACT, Product.CONTACT_NAME, Product.CONTACT_EMAIL))
                 Text(c.tr(K.ABOUT_LICENSE, Product.LICENSE_SPDX))
                 Text(
-                    c.tr(K.ABOUT_CONFORMITY, Conformity.MODEL, Conformity.CHECK_DATE, Conformity.RGPD_OPEN_HIGH, Conformity.RGPD_OPEN_MEDIUM, Conformity.RGPD_OPEN_MINOR),
+                    c.tr(
+                        K.ABOUT_CONFORMITY, Conformity.MODEL, Conformity.CHECK_DATE,
+                        Conformity.RGPD_OPEN_HIGH, Conformity.RGPD_OPEN_MEDIUM, Conformity.RGPD_OPEN_MINOR,
+                        Conformity.SECURITY_OPEN_CRITICAL, Conformity.SECURITY_OPEN_HIGH, Conformity.SECURITY_OPEN_MEDIUM, Conformity.SECURITY_OPEN_MINOR,
+                    ),
                     style = MaterialTheme.typography.bodySmall,
                 )
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -575,7 +585,7 @@ private fun AboutDialog(c: SealController, onClose: () -> Unit) {
 
 /** Les textes de licence livrés dans l'appli (ressources `licenses/`, copiées depuis la racine du dépôt par le build). */
 private val LICENSE_FILES = listOf(
-    K.LICENSES_PROJECT to "licenses/LICENSE-EUPL-1.2.txt",
+    K.LICENSES_PROJECT to "licenses/LICENSE.txt",
     K.LICENSES_THIRD_PARTY to "licenses/THIRD-PARTY-NOTICES.md",
     K.LICENSES_LGPL to "licenses/LGPL-2.1.txt",
 )

@@ -105,6 +105,13 @@ data class SignatureCheck(
     val reason: String?,
     /** Indication globale de DSS (TOTAL_PASSED, INDETERMINATE, TOTAL_FAILED), affichée telle quelle à titre technique. */
     val indication: String,
+    /**
+     * La signature couvre-t-elle le fichier jusqu'à son dernier octet ? Une signature PDF ne protège que la plage
+     * d'octets qu'elle désigne (`/ByteRange`) : tout ce qui est ajouté après (révision « incrémentale » : page
+     * modifiée, annotation, texte) laisse [intact] vrai. Seule la dernière signature d'un document peut couvrir la fin
+     * du fichier ; voir [PadesVerifier.modifiedAfterLastSignature].
+     */
+    val coversWholeDocument: Boolean = true,
 ) {
     /**
      * Le certificat est-il vérifié jusqu'à une autorité reconnue ? Un seul endroit décide : l'appli et le site
@@ -142,15 +149,40 @@ object PadesVerifier {
         val validator = SignedDocumentValidator.fromDocument(InMemoryDocument(pdf, "document.pdf", MimeTypeEnum.PDF))
         validator.setCertificateVerifier(offlineVerifier())
         val reports = validator.validateDocument()
+        val end = significantLength(pdf)
         return reports.diagnosticData.signatures.map { sig ->
             val cert = sig.signingCertificate
+            val revision = sig.pdfRevision
             SignatureCheck(
-                intact = sig.isSignatureIntact && sig.isSignatureValid,
+                // Une plage signée incohérente (trou, chevauchement) ne prouve rien, même si l'empreinte concorde.
+                intact = sig.isSignatureIntact && sig.isSignatureValid && revision?.isSignatureByteRangeValid != false,
                 signerName = be.sceau.core.SignerName.display(cert?.givenName, cert?.surname, cert?.commonName),
                 signingTime = sig.claimedSigningTime,
                 reason = sig.pdfRevision?.reason,
                 indication = reports.simpleReport.getIndication(sig.id).name,
+                coversWholeDocument = revision?.signatureByteRange?.let { coveredEnd(it) >= end } ?: false,
             )
         }
+    }
+
+    /**
+     * Vrai si le document a été complété après sa dernière signature : aucune signature ne couvre la fin du fichier.
+     * C'est l'attaque classique contre les PDF signés (« incremental saving attack ») : chaque signature reste
+     * « intacte », mais ce qu'on lit à l'écran n'est plus ce qui a été signé. Faux pour un document sans signature.
+     */
+    fun modifiedAfterLastSignature(checks: List<SignatureCheck>): Boolean = checks.isNotEmpty() && checks.none { it.coversWholeDocument }
+
+    /** Fin de la plage signée `[début1, longueur1, début2, longueur2]` : début2 + longueur2. */
+    private fun coveredEnd(byteRange: List<java.math.BigInteger>): Long =
+        if (byteRange.size == 4) byteRange[2].toLong() + byteRange[3].toLong() else -1
+
+    /**
+     * Longueur du fichier sans les blancs finaux : un saut de ligne ajouté par un transfert (courriel, copie) ne
+     * change rien à ce qu'on voit, et ne doit pas faire croire à une modification.
+     */
+    internal fun significantLength(pdf: ByteArray): Long {
+        var n = pdf.size
+        while (n > 0 && pdf[n - 1].toInt().toChar() in " \r\n\t\u000C\u0000") n--
+        return n.toLong()
     }
 }

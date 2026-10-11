@@ -21,6 +21,8 @@ import javax.crypto.spec.SecretKeySpec
  *  - GCM authentifie : la clé de recherche est liée comme donnée associée, donc un chiffré recopié sur une autre
  *    ligne, ou altéré, échoue au déchiffrement au lieu de montrer un contenu falsifié.
  *  - Effacer une ligne efface le sceau ; il n'en existe aucune autre copie (ni cache en clair, ni log).
+ *  - Le code de retrait d'un sceau n'est gardé que sous forme d'empreinte ([withdrawalMac]) : lire la base ne donne pas
+ *    le pouvoir de retirer les sceaux des autres.
  *
  * Les primitives sont celles du JDK (javax.crypto), aucun chiffrement maison ; HKDF (RFC 5869) tient en quelques
  * lignes sur HMAC et est vérifié contre le vecteur de test de la RFC.
@@ -33,6 +35,7 @@ class SealVault(masterKey: ByteArray) {
     // Deux clés indépendantes dérivées de la clé maîtresse : connaître la clé de recherche ne donne pas celle de chiffrement.
     private val lookupKey = Hkdf.derive(masterKey, salt = SALT, info = "lookup".encodeToByteArray(), length = KEY_BYTES)
     private val encryptionRoot = Hkdf.derive(masterKey, salt = SALT, info = "encryption".encodeToByteArray(), length = KEY_BYTES)
+    private val withdrawalKey = Hkdf.derive(masterKey, salt = SALT, info = "withdrawal".encodeToByteArray(), length = KEY_BYTES)
     private val random = SecureRandom()
     private val json = Json { encodeDefaults = true; ignoreUnknownKeys = true }
 
@@ -41,6 +44,17 @@ class SealVault(masterKey: ByteArray) {
 
     /** Clé de ligne d'un identifiant. Comparée en majuscules : l'URL du QR est en majuscules, un humain peut taper en minuscules. */
     fun lookup(sealId: String): String = hex(hmac(lookupKey, sealId.uppercase().encodeToByteArray()))
+
+    /**
+     * Empreinte du code de retrait d'un sceau. HMAC avec une clé du serveur plutôt qu'un simple SHA-256 : sans la clé
+     * maîtresse, une base volée ne permet même pas de tester des codes hors ligne. La clé de ligne entre dans le calcul :
+     * une empreinte recopiée sur une autre ligne ne vaut pas pour elle.
+     */
+    fun withdrawalMac(lookup: String, code: String): ByteArray = hmac(withdrawalKey, "$lookup:$code".encodeToByteArray())
+
+    /** Vrai si [code] est le code de retrait dont [stored] est l'empreinte ; comparaison en temps constant. */
+    fun withdrawalMatches(lookup: String, code: String, stored: ByteArray): Boolean =
+        MessageDigest.isEqual(withdrawalMac(lookup, code), stored)
 
     /** Chiffre un sceau pour le stockage. */
     fun seal(record: PublishedSeal): Sealed {

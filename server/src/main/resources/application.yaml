@@ -3,8 +3,11 @@
 app:
   # 32 octets aléatoires, en base64. Dérive la clé de recherche et les clés de chiffrement par sceau (vault/SealVault).
   master-key: ${SCEAU_MASTER_KEY:}
-  # Jeton « Bearer » envoyé par l'appli bureau pour publier ou retirer un sceau.
-  publish-token: ${SCEAU_PUBLISH_TOKEN:}
+  # Jeton de l'administrateur du site (modération : retirer un sceau abusif). Il ne sert pas à publier.
+  admin-token: ${SCEAU_ADMIN_TOKEN:}
+  # Dossier (lecture seule) où le pipeline de publication dépose les installateurs et leur manifest.json ; vide = la
+  # page Télécharger dit « bientôt disponible ». Les fichiers eux-mêmes sont servis par Caddy, pas par Java.
+  downloads-dir: ${SCEAU_DOWNLOADS_DIR:}
 
 spring:
   datasource:

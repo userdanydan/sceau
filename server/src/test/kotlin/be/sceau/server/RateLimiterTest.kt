@@ -91,7 +91,7 @@ class RateLimiterTest {
         assertEquals(RateLimitRule.VERIFY, RateLimitRule.of("POST", "/verifier"))
         assertNull(RateLimitRule.of("GET", "/verifier"))
         assertEquals(RateLimitRule.API, RateLimitRule.of("DELETE", "/api/seals/X"))
-        assertEquals(RateLimitRule.API, RateLimitRule.of("POST", "/api/seals"))
+        assertEquals(RateLimitRule.PUBLISH, RateLimitRule.of("POST", "/api/seals"))
         assertEquals(RateLimitRule.LOOKUP, RateLimitRule.of("GET", "/V/E4X10T4QZXSV"))
         assertEquals(RateLimitRule.LOOKUP, RateLimitRule.of("GET", "/v/e4x10t4qzxsv"))
         assertEquals(RateLimitRule.LOOKUP, RateLimitRule.of("GET", "/V"))
@@ -105,7 +105,8 @@ class RateLimiterTest {
     fun `une autre écriture du même chemin est comptée comme lui (encodage, paramètres de chemin, points, barres doublées)`() {
         listOf("/%76erifier", "/verifier;x", "/VERIFIER", "//verifier", "/./verifier", "/x/../verifier", "/verifier/", "/verifier?a=1")
             .forEach { assertEquals(RateLimitRule.VERIFY, RateLimitRule.of("POST", it), it) }
-        listOf("/api;x/seals", "/%61pi/seals", "//api//seals").forEach { assertEquals(RateLimitRule.API, RateLimitRule.of("POST", it), it) }
+        listOf("/api;x/seals", "/%61pi/seals", "//api//seals").forEach { assertEquals(RateLimitRule.PUBLISH, RateLimitRule.of("POST", it), it) }
+        listOf("/api;x/seals/X", "/%61pi/seals/X").forEach { assertEquals(RateLimitRule.API, RateLimitRule.of("DELETE", it), it) }
         listOf("/%56/E4X10T4QZXSV", "/V;a=b/E4X10T4QZXSV").forEach { assertEquals(RateLimitRule.LOOKUP, RateLimitRule.of("GET", it), it) }
     }
 
@@ -118,7 +119,11 @@ class RateLimiterTest {
 
     @Test
     fun `les limites choisies sont celles de la politique annoncée`() {
-        assertEquals(listOf(10, 30, 60), RateLimitRule.entries.map { it.perMinute })
+        val m = java.time.Duration.ofMinutes(1)
+        assertEquals(
+            listOf(10 to m, 20 to java.time.Duration.ofHours(1), 30 to m, 60 to m),
+            RateLimitRule.entries.map { it.limit to it.window },
+        )
     }
 
     @Test

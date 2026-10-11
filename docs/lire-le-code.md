@@ -41,14 +41,17 @@ Déclarés dans [`settings.gradle.kts`](../settings.gradle.kts) ; versions dans 
 |---|---|---|---|
 | [`core/`](../core) (KMP, cible JVM seule pour l'instant) | Règles pures : mentions et réserves, `SealId`/`VerificationUrl`, `StampText`, `TextLayout`, `Placement`, `ArmorialQr` (demi-teinte), `TrustDisplay`, `Retention`, `Tr`/`K` (i18n), `Product`/`Conformity`. | `kotlinx-serialization` seulement | Toute API JVM/AWT/PDF/réseau (`commonMain` reste portable), tout texte en dur. |
 | [`signing/`](../signing) (JVM) | Signature et vérification PAdES (`PadesSigner`, `PadesVerifier`), sources de clés (`EidCard`, `DemoKey`), choix du certificat. Partagé par l'appli et le serveur. | `core`, DSS, BouncyCastle | Interface, PDFBox de mise en page, tout ce qui est propre à une plateforme (hormis le chemin du middleware eID). |
-| [`desktopApp/`](../desktopApp) (Compose Desktop) | Appli macOS : déroulé de signature (`SealWorkflow`), état d'écran (`SealController`), PDF (`pdf/PdfFiles`), image du cachet et du QR (`seal/`), publication (`SealPublisher`), trousseau, autotest, interface (`ui/`). | `core`, `signing`, ZXing, Compose | Règles métier (elles sont dans `core`) ; `ui/` n'a aucune logique et est exclu de la couverture. |
-| [`server/`](../server) (Spring Boot 4) | Site de vérification : `/V/<ID>`, `/verifier`, `/confidentialite`, API `/api/seals`, limitation de débit par IP (`web/RateLimiter.kt`, `web/RateLimitFilter.kt`), chiffrement au repos (`vault/SealVault`), purge. | `core`, `signing`, Postgres 17, Flyway | Tout ce qui lit un PDF autrement qu'en mémoire ; tout stockage d'identifiant ou de nom en clair. |
+| [`desktopApp/`](../desktopApp) (Compose Desktop) | Appli macOS, Windows, Linux : déroulé de signature (`SealWorkflow`), état d'écran (`SealController`), publication et code de retrait (`Publication.kt`), dossiers de données par système (`AppDirs`), autotest, interface (`ui/`), empaquetage .dmg/.msi/.deb et code source de DSS (`dssSourcesZip`, build.gradle.kts). | `core`, `signing`, `stamp`, Compose | Règles métier (elles sont dans `core`) ; `ui/` n'a aucune logique et est exclu de la couverture. |
+| [`stamp/`](../stamp) (JVM) | Rendu du cachet : QR armorié (`ArmorialQrImage`), image du cachet (`StampImage`), PDF (`PdfFiles` : annexe, rendu). | `core`, PDFBox, ZXing | Toute règle métier (dans `core`). |
+| [`server/`](../server) (Spring Boot 4) | Site de vérification : `/V/<ID>`, `/verifier`, `/telecharger` (`web/Downloads.kt`), `/conditions`, `/confidentialite`, API `/api/seals` (publication ouverte, retrait par code), limitation de débit par IP (`web/RateLimiter.kt`, `web/RateLimitFilter.kt`), chiffrement au repos (`vault/SealVault`), purge. | `core`, `signing`, Postgres 17, Flyway | Tout ce qui lit un PDF autrement qu'en mémoire ; tout stockage d'identifiant ou de nom en clair. |
 
 Hors Gradle : [`i18n/`](../i18n) (textes fr/nl/en, source de `K.*`), [`docker-compose.yml`](../docker-compose.yml) et
-[`scripts/init-env.sh`](../scripts/init-env.sh) (boucle locale), [`docs/`](.) (RGPD, sécurité, licences, transparence,
+[`scripts/init-env.sh`](../scripts/init-env.sh) (boucle locale), [`.github/workflows/`](../.github/workflows) (pipeline :
+`ci.yml` tests puis mise en production, `release.yml` installateurs), [`deploy/oracle/`](../deploy/oracle) (VM, Caddy,
+`deploy.sh`, `publish-downloads.sh`), [`docs/`](.) (RGPD, sécurité, licences, transparence,
 accessibilité, qualification réglementaire, conformité).
 
-Sens des dépendances : `desktopApp` et `server` -> `signing` -> `core`. `core` ne connaît personne.
+Sens des dépendances : `desktopApp` et `server` -> `stamp` et `signing` -> `core`. `core` ne connaît personne.
 
 *Validation par listes de confiance de l'UE* : abandonnée par l'utilisateur (décision 2026-10-07) ; la vérification reste hors ligne.
 
@@ -62,7 +65,7 @@ Sens des dépendances : `desktopApp` et `server` -> `signing` -> `core`. `core` 
 6. [`desktopApp/.../SealWorkflow.kt`](../desktopApp/src/jvmMain/kotlin/be/sceau/desktop/SealWorkflow.kt) : l'orchestration ordonnée de la signature (le seul ordre cohérent), plus le registre.
 7. [`server/.../SceauServer.kt](../server/src/main/kotlin/be/sceau/server/SceauServer.kt), [`vault/SealVault.kt`](../server/src/main/kotlin/be/sceau/server/vault/SealVault.kt) et [`web/Web.kt`](../server/src/main/kotlin/be/sceau/server/web/Web.kt) : publication, chiffrement au repos, pages publiques.
 
-Ensuite, selon le besoin : [`SealController.kt`](../desktopApp/src/jvmMain/kotlin/be/sceau/desktop/SealController.kt) (état d'écran), [`PdfFiles.kt`](../desktopApp/src/jvmMain/kotlin/be/sceau/desktop/pdf/PdfFiles.kt) (annexe), [`ui/App.kt`](../desktopApp/src/jvmMain/kotlin/be/sceau/desktop/ui/App.kt) (écrans, sans règle).
+Ensuite, selon le besoin : [`SealController.kt`](../desktopApp/src/jvmMain/kotlin/be/sceau/desktop/SealController.kt) (état d'écran), [`PdfFiles.kt`](../stamp/src/main/kotlin/be/sceau/stamp/PdfFiles.kt) (annexe), [`ui/App.kt`](../desktopApp/src/jvmMain/kotlin/be/sceau/desktop/ui/App.kt) (écrans, sans règle).
 
 ## 4. Parcours principal : « signer un PDF » de bout en bout
 
@@ -85,7 +88,8 @@ Dans [`desktopApp/src/jvmMain/kotlin/be/sceau/desktop/`](../desktopApp/src/jvmMa
    8. *Cachet* : `StampText.lines` ; `seal/ArmorialQrImage.render` (modules ZXing -> `ArmorialQr.compose`) ; `seal/StampImage.render` (échelle `Placement.scaleOf`) puis `StampImage.png`.
    9. *PAdES* : `signing/.../Pades.kt:PadesSigner.sign` : niveau B-B, `/Reason` = `SignatureIntent.reasonText`, champ placé par `Placement.topOffsetPt` (DSS compte depuis le haut) ; seule étape qui touche la carte (`token.sign` : le PIN est demandé ici).
    10. *Registre* : `SealRegistry.add(SealRecord)` (JSON minimal) ; `PublishedSeal` est construit avec exactement ce que le cachet montre. Résultat : `SealWorkflow.Output`.
-4. **Retour dans le contrôleur** : `target.writeBytes` (en cas d'échec d'écriture, `SealRegistry.remove`) ; si « Publier » est coché, `SealController.publish` -> `Publication.kt:SealPublisher.publish` (`POST /api/seals`, jeton Bearer lu dans `SecretStore`) puis `SealRegistry.markPublished` ; enfin `PadesVerifier.verify(signedPdf, trustedLists)` alimente `checks`, affichés par `ui/App.kt:ResultSection`.
+4. **Retour dans le contrôleur** : `target.writeBytes` (en cas d'échec d'écriture, `SealRegistry.remove`) ; si « Publier » est coché, `SealController.publish` -> `Publication.kt:SealPublisher.publish` (`POST /api/seals`, sans authentification, avec un code de retrait neuf `SealPublisher.newWithdrawalCode`, seulement si
+les conditions sont acceptées) puis `SealRegistry.markPublished` (code gardé au registre) ; enfin `PadesVerifier.verify(signedPdf)` (hors ligne) alimente `checks`, affichés par `ui/App.kt:ResultSection`.
 5. **Côté serveur** (si publication) : `web/Web.kt:SealApi.publish` -> `SceauServer.kt:SealService.publish` (durée par `Retention.isValid`, forme de l'identifiant, nom non vide) -> `SealVault.seal` (HMAC pour la clé de ligne, HKDF + AES-256-GCM par sceau) -> `SealRepository.insert` (table `published_seal`, migration `server/src/main/resources/db/migration/V1__published_seals.sql`).
 6. **`finally`** : les PIN remis à la carte sont écrasés en mémoire ; les erreurs deviennent des messages par `SigningErrors.messageKey`.
 
@@ -102,7 +106,8 @@ pas le document.
 **Vérifier un PDF déposé.** *Site* : `Pages.verifyForm` / `Pages.verify` (`POST /verifier`) lit le fichier en mémoire,
 appelle `PadesVerifier.verify(bytes)` et écrase les octets
 (`finally`). *Appli* : « Vérifier un PDF » dans `ui/App.kt:SignatureSection` -> `SealController.verify(file)` -> même
-`PadesVerifier.verify`. Dans les deux cas, chaque `SignatureCheck` porte `intact`, le nom lu dans le
+`PadesVerifier.verify`. Dans les deux cas, une alerte précède le détail si `PadesVerifier.modifiedAfterLastSignature` (aucune
+signature ne couvre la fin du fichier : PDF complété après coup). Chaque `SignatureCheck` porte `intact`, le nom lu dans le
 certificat et l'indication DSS ; `SignatureCheck.trusted` (vrai seulement pour `TOTAL_PASSED`, donc jamais hors ligne) choisit le
 texte via `TrustDisplay.messageKey`. La réponse est « intégrité seule, certificat non vérifié auprès d'une autorité reconnue ».
 
@@ -134,20 +139,26 @@ texte via `TrustDisplay.messageKey`. La réponse est « intégrité seule, certi
 | Aucune requête réseau vers une adresse inscrite dans un certificat (anti-SSRF) | `Pades.kt` (`PadesVerifier.offlineVerifier`) | `PadesVerifierTest` : `la vérification ne suit jamais une adresse inscrite dans un certificat du document (anti-SSRF)` |
 | Un certificat n'est « reconnu » que si DSS conclut TOTAL_PASSED, sinon « non vérifié auprès d'une autorité reconnue » | [`Product.kt`](../core/src/commonMain/kotlin/be/sceau/core/Product.kt) (`TrustDisplay.messageKey`) + `Pades.kt` (`SignatureCheck.trusted`) | `ProductTest` : `un certificat n'est présenté comme reconnu que si la validation l'établit, sinon il est dit non vérifié` ; `PadesVerifierTest` : `seule la conclusion TOTAL_PASSED de DSS présente le certificat comme reconnu` |
 | Un sceau publié vit de 1 mois à 10 ans | [`PublishedSeal.kt`](../core/src/commonMain/kotlin/be/sceau/core/PublishedSeal.kt) (`Retention`) | `RetentionTest` : `un sceau publié vit entre un mois et dix ans` ; `VerificationSiteTest` : `un sceau publié n'est jamais écrasé, une durée invalide est refusée` |
-| Seul le détenteur du jeton publie ou retire | `server/.../web/Web.kt` (`SealApi`) | `VerificationSiteTest` : `seul le détenteur du jeton peut publier` |
+| Publication ouverte, jamais sans code de retrait ; champs bornés, date lisible | [`PublishedSeal.kt`](../core/src/commonMain/kotlin/be/sceau/core/PublishedSeal.kt) (`PublicationRules`), `SceauServer.kt` (`SealService.publish`) | `PublicationRulesTest` ; `VerificationSiteTest` : `n'importe quelle copie de l'appli publie sans compte ni jeton, mais jamais sans code de retrait` ; `une date illisible, un nom trop long…` |
+| Seul le code de retrait du sceau (ou l'administrateur) le retire ; le serveur n'en garde qu'un HMAC | `SceauServer.kt` (`SealService.withdraw`), `SealVault.withdrawalMac`, `Web.kt` (`SealApi`) | `VerificationSiteTest` : `seul le code de retrait du sceau le retire…` ; `l'administrateur retire un sceau abusif…` ; `SealVaultTest` : `l'empreinte du code de retrait ne vaut que pour son sceau et son code` |
+| Le code de retrait est tiré par l'appli, gardé au registre (600), effacé au retrait | `Publication.kt`, `SealController.kt`, `SealWorkflow.kt` (`SealRegistry`), [`AppDirs.kt`](../desktopApp/src/jvmMain/kotlin/be/sceau/desktop/AppDirs.kt) | `SealControllerTest` : `publier sans compte garde le code de retrait au registre…` ; `AppDirsTest` |
+| Pas de publication sans accord aux conditions en vigueur (`Product.TERMS_DATE`) | `SealController.kt` (`termsAccepted`) | `SealControllerTest` : `sans accord aux conditions d'utilisation en vigueur…` |
+| Un PDF complété après sa dernière signature est signalé | `Pades.kt` (`PadesVerifier.modifiedAfterLastSignature`) | `PadesTest` : `un PDF complété après sa signature est signalé…` ; `VerificationSiteTest` : `un PDF complété après sa signature est signalé en alerte…` |
+| Bibliothèque eID cherchée seulement aux emplacements officiels de chaque système | `SigningKeys.kt` (`EidCard.candidates`) | `EidMiddlewareTest` |
+| La page Télécharger n'affiche que des fichiers au nom sûr et à l'empreinte bien formée | [`Downloads.kt`](../server/src/main/kotlin/be/sceau/server/web/Downloads.kt) | `DownloadCatalogTest` |
 | Le sceau est chiffré au repos ; ni nom ni identifiant en clair | [`SealVault.kt`](../server/src/main/kotlin/be/sceau/server/vault/SealVault.kt) | `SealVaultTest` : `ni le nom ni l'identifiant n'apparaissent dans ce qui est stocké` ; `VerificationSiteTest` : `la base ne contient ni le nom du signataire ni l'identifiant du sceau en clair` |
 | Une donnée altérée ne se déchiffre pas ; HKDF conforme à la RFC 5869 | `SealVault.kt` | `SealVaultTest` : `sans le bon identifiant ou avec une donnée altérée, rien ne se déchiffre` ; `HKDF suit le RFC 5869 (vecteur de test 1)` |
 | Un sceau expiré n'est plus montré, puis purgé | [`SceauServer.kt`](../server/src/main/kotlin/be/sceau/server/SceauServer.kt) (`SealService`) | `VerificationSiteTest` : `à l'échéance, le sceau n'est plus montré puis la purge l'efface` |
-| Retrait idempotent : la réponse ne dit pas si le sceau existait | `Web.kt` (`SealApi.withdraw`) | `VerificationSiteTest` : `retiré par son signataire, le sceau disparaît, et la réponse ne révèle pas s'il existait` |
+| Retrait : la réponse ne dit pas si le sceau existait | `Web.kt` (`SealApi.withdraw`) | `VerificationSiteTest` : `seul le code de retrait du sceau le retire, et la réponse ne révèle pas s'il existait` |
 | Un identifiant mal formé n'est même pas cherché | `SceauServer.kt` (`SealService.SEAL_ID`) | `VerificationSiteTest` : `un identifiant mal formé n'est même pas cherché` |
 | Au plus n requêtes par IP et par fenêtre, puis refus avec `Retry-After` ; fenêtre suivante, IP indépendantes, purge, table bornée | [`RateLimiter.kt`](../server/src/main/kotlin/be/sceau/server/web/RateLimiter.kt) (`FixedWindowLimiter`) | `RateLimiterTest` : `les n premières requêtes d'une fenêtre passent et la suivante est refusée` ; `la fenêtre suivante repart de zéro` ; `deux adresses distinctes ont des compteurs indépendants` ; `les adresses dont la fenêtre est finie sont purgées de la mémoire` ; `la table est bornée, …` |
-| Limites : `POST /verifier` 10/min, `/api` 30/min, `/V` 60/min ; la santé jamais ; IPv6 par préfixe /64 | [`RateLimitFilter.kt`](../server/src/main/kotlin/be/sceau/server/web/RateLimitFilter.kt) (`RateLimitRule`, `RateLimitFilter`), `RateLimiter.kt` (`ClientKey`) | `RateLimiterTest` : `chaque route a sa catégorie et la santé n'est jamais limitée` ; `RateLimitIntegrationTest` : `après 10 dépôts par minute, le suivant reçoit 429 avec Retry-After…` ; `la sonde de santé n'est jamais limitée` |
+| Limites : `POST /verifier` 10/min, `POST /api/seals` 20/heure, reste de `/api` 30/min, `/V` 60/min ; chemin normalisé (`canonicalPath`) ; la santé jamais ; IPv6 par préfixe /64 | [`RateLimitFilter.kt`](../server/src/main/kotlin/be/sceau/server/web/RateLimitFilter.kt) (`RateLimitRule`, `RateLimitFilter`), `RateLimiter.kt` (`ClientKey`) | `RateLimiterTest` : `chaque route a sa catégorie et la santé n'est jamais limitée` ; `RateLimitIntegrationTest` : `après 10 dépôts par minute, le suivant reçoit 429 avec Retry-After…` ; `la sonde de santé n'est jamais limitée` |
 | La notice de confidentialité nomme le responsable et décrit chaque traitement, en 3 langues | `Web.kt` (`Pages.privacy`), textes `privacy.*` | `RateLimitIntegrationTest` : `la page de confidentialité nomme le responsable, couvre chaque traitement, et n'est pas limitée` ; `chaque page renvoie vers la confidentialité depuis son pied de page` |
 | Les pages ne disent pas plus que ce qu'elles savent (données déclarées ; intégrité, pas eIDAS) | `Web.kt`, textes `web.seal_declared`, `web.verify_scope` | `RateLimitIntegrationTest` : `la page d'un sceau dit que les données sont déclarées, et le contrôle de PDF qu'il ne valide pas…` |
 | Pages publiques : pas de cache, pas d'indexation, pas de script | `Web.kt` (`SecurityHeaders`) | `VerificationSiteTest` : `les pages publiques ne sont ni mises en cache, ni indexées, ni scriptables` |
 | Le registre local reste minimal ; un fichier corrompu ne bloque pas | `SealWorkflow.kt` (`SealRegistry`) | `SealWorkflowTest` : `un registre ancien format est réécrit sans nom de fichier, nom ni réserves dès sa lecture` ; `un registre corrompu est mis de côté au lieu de bloquer les signatures` |
 | Annuler le choix de l'emplacement ne signe, n'enregistre et ne publie rien | [`SealController.kt`](../desktopApp/src/jvmMain/kotlin/be/sceau/desktop/SealController.kt) | `SealControllerTest` : `annuler le choix de l'emplacement ne signe rien, n'enregistre rien, ne publie rien` |
-| Ce qui est publié = ce que le cachet montre | `SealWorkflow.kt` + [`Publication.kt`](../desktopApp/src/jvmMain/kotlin/be/sceau/desktop/Publication.kt) | `SealWorkflowTest` : `ce qui peut être publié est ce que le cachet montre, et la démo est marquée` ; `SealPublisherTest` : `la publication envoie le jeton et uniquement ce que le cachet montre` |
+| Ce qui est publié = ce que le cachet montre | `SealWorkflow.kt` + [`Publication.kt`](../desktopApp/src/jvmMain/kotlin/be/sceau/desktop/Publication.kt) | `SealWorkflowTest` : `ce qui peut être publié est ce que le cachet montre, et la démo est marquée` ; `SealPublisherTest` : `la publication n'envoie aucun identifiant de compte, seulement ce que le cachet montre et le code de retrait` |
 | Erreurs de carte traduites en actions (PIN, carte bloquée, pas de lecteur) | [`SigningErrors.kt`](../desktopApp/src/jvmMain/kotlin/be/sceau/desktop/SigningErrors.kt) | `SigningErrorsTest` : `une carte bloquée se distingue d'un PIN erroné` |
 
 ## 6. Conventions
@@ -172,11 +183,11 @@ texte via `TrustDisplay.messageKey`. La réponse est « intégrité seule, certi
 - **Horloge injectée** : `SealWorkflow(registry, clock, zone)`, et le bean `Clock` du serveur
   (`TestInfra.MutableClock` côté tests) : jamais de `sleep`, le temps se fige ou avance dans les tests.
 - **Réglages et secrets** : `Settings` (interface, [`SealController.kt`](../desktopApp/src/jvmMain/kotlin/be/sceau/desktop/SealController.kt))
-  pour les préférences (`MacPreferences` en production, mémoire en test) ; `SecretStore` ([`Publication.kt`](../desktopApp/src/jvmMain/kotlin/be/sceau/desktop/Publication.kt))
-  pour le jeton de publication (`MacKeychain` via la commande `security`, `MemorySecret` hors macOS et en test) : un secret n'est
-  jamais dans les préférences ni dans un fichier. Côté serveur, les secrets viennent de l'environnement (`SCEAU_MASTER_KEY`,
-  `SCEAU_PUBLISH_TOKEN`) et le serveur refuse de démarrer sans eux (`AppProperties`).
-- **Couverture** : gate de 80 % des lignes (Kover) sur `core`, `signing`, `desktopApp` et `server` ; `ui/` et les `@Composable`
+  pour les préférences (`MacPreferences` : préférences Java, sur chaque système ; mémoire en test). L'appli n'a plus de
+  secret commun : chaque sceau publié a son code de retrait, gardé dans le registre local lisible par son seul
+  propriétaire (`AppDirs.ownerOnly`). Côté serveur, les secrets viennent de l'environnement (`SCEAU_MASTER_KEY`,
+  `SCEAU_ADMIN_TOKEN`) et le serveur refuse de démarrer sans eux (`AppProperties`).
+- **Couverture** : gate de 80 % des lignes (Kover) sur `core`, `signing`, `stamp`, `desktopApp` et `server` ; `ui/` et les `@Composable`
   sont exclus. Ne jamais baisser le seuil.
 - **Réseau en test** : jamais de vrai réseau (la vérification est hors ligne ; la publication est simulée par `FakePublisher`).
 

@@ -8,11 +8,28 @@
 > Ce document n'est pas un avis juridique : les points marqués **(à valider)** méritent un juriste avant une
 > distribution commerciale.
 
+## Mise à jour du 2026-10-11 : licence propriétaire gratuite, distribution macOS/Windows/Linux
+
+- **Décision de l'éditeur (2026-10-11)** : Sceau quitte l'EUPL-1.2 pour une **licence propriétaire gratuite**
+  (`LicenseRef-Sceau-Freeware`, fichier `LICENSE`, page `/conditions`) : usage gratuit, pas de modification ni de
+  redistribution. Raison : le dépôt reste privé, et l'EUPL (art. 3) obligeait à fournir le code source de Sceau.
+- **Conséquence qui reste** : EU DSS est sous **LGPL-2.1** quoi que décide Sceau. Fait : texte LGPL embarqué dans l'appli
+  et publié à côté des installateurs ; **code source de DSS** (archives `-sources` officielles de chaque module livré,
+  tâche `:desktopApp:dssSourcesZip`) publié à côté des installateurs par le pipeline ; jars DSS séparés et remplaçables,
+  procédure par système dans `THIRD-PARTY-NOTICES.md`. La licence de Sceau dit expressément qu'elle ne restreint pas les
+  composants libres (LGPL §6 : pas d'interdiction de modifier DSS ni de rétro-ingénierie pour déboguer cette modification).
+- **Risque résiduel signalé par la qualification réglementaire** : l'exclusion « logiciel libre fourni hors activité
+  commerciale » du Cyber Resilience Act et de la directive 2024/2853 ne profite plus à Sceau (code non publié). Reste
+  l'absence d'activité commerciale (gratuit, sans publicité, particulier) : voir docs/qualification-reglementaire.md.
+- **Nouvelles natives embarquées** : Skiko pour Windows (`skiko-windows-x64.dll`) et Linux (`libskiko-linux-x64.so`),
+  même licence que pour macOS ; runtime Temurin 21 réduit par jlink pour chaque système (dossier `legal/` conservé).
+- Ouvert : reproduire mot pour mot les fichiers NOTICE (§ 5) ; inventaire des dépendances à relancer au prochain contrôle.
+
 ## Suivi des correctifs (2026-10-07)
 
 | Point | Statut |
 |---|---|
-| Licence du projet | **Décidée : EUPL-1.2**, `LICENSE` à la racine (texte officiel français de la Commission européenne, interoperable-europe.ec.europa.eu). |
+| Licence du projet | ~~Décidée : EUPL-1.2~~ remplacée le 2026-10-11 par une licence propriétaire gratuite (voir ci-dessus). |
 | Avis de tiers | **Livrés 2026-10-07** : `THIRD-PARTY-NOTICES.md` finalisé, embarqué dans l'appli (À propos → Licences). |
 | Texte LGPL-2.1, source DSS, remplaçabilité | **Livrés 2026-10-07** : `licenses/LGPL-2.1.txt` (embarqué), source DSS 6.5 (tag 6.5) et procédure de remplacement d'un jar dans les avis. Ouvert : héberger une copie du source à côté du `.dmg` au moment de la distribution. |
 | Icône | **Remplacée 2026-10-07** par un cachet de cire original (`desktopApp/icons/`). |
@@ -36,7 +53,8 @@ Ce qui manque aujourd'hui avant toute distribution :
 
 ## 2. Licence du projet
 
-**EUPL-1.2** depuis le 2026-10-07 (fichier `LICENSE`, texte officiel en français). Les options étudiées au § 7 sont conservées pour mémoire.
+**Licence propriétaire gratuite** (`LicenseRef-Sceau-Freeware`) depuis le 2026-10-11 ; EUPL-1.2 du 2026-10-07 au
+2026-10-11. Les options étudiées au § 7 sont conservées pour mémoire.
 
 ## 3. Dépendances embarquées
 
@@ -214,6 +232,7 @@ de rétro-ingénierie pour DSS).
 |---|---|---|
 | 2026-10-07 | Inventaire initial, brouillon `THIRD-PARTY-NOTICES.md` | Fait |
 | 2026-10-07 | Choix de la licence du projet : EUPL-1.2 | Fait |
+| 2026-10-11 | Licence propriétaire gratuite à la place de l'EUPL ; code source DSS et LGPL publiés avec les installateurs | Fait |
 | 2026-10-07 | Avis de tiers + LGPL + source DSS livrés dans l'appli ; écran « Licences » | Fait (copie du source à héberger avec le `.dmg` : ouvert) |
 | 2026-10-07 | Icône Compose remplacée | Fait |
 | 2026-10-07 | Avertissement droits/emblèmes à côté du choix de dessin | Fait |

@@ -8,15 +8,21 @@
 > tableaux ; le texte de la **LGPL-2.1** est livré ici même (`licenses/LGPL-2.1.txt`), les fichiers NOTICE sont
 > dans les jars concernés (`META-INF/NOTICE*`, section 3).
 
-Sceau © Dan et contributeurs, sous licence **EUPL-1.2** (fichier `LICENSE`, texte officiel en français de la
-Commission européenne). Ce produit contient les composants tiers suivants, chacun sous sa propre licence.
+Sceau © 2026 Daniel Dan, logiciel gratuit, tous droits réservés (licence `LicenseRef-Sceau-Freeware`, fichier
+`LICENSE`, depuis le 2026-10-11 ; auparavant EUPL-1.2). Ce produit contient les composants tiers suivants, chacun sous
+sa propre licence, que la licence de Sceau ne restreint pas.
+
+**Remplacer EU DSS (LGPL-2.1, section 6).** Les bibliothèques de Sceau sont des fichiers `.jar` séparés, que vous
+pouvez remplacer par une version modifiée de DSS compatible : macOS `Sceau.app/Contents/app/`, Windows
+`%LOCALAPPDATA%\Sceau\app\` (installation pour l'utilisateur), Linux `/opt/sceau/lib/app/`. Le code source de la
+version de DSS livrée et le texte de la LGPL-2.1 sont téléchargeables sur https://sceau-dan.duckdns.org/telecharger.
 
 ## 1. Composants hors Maven
 
 | Composant | Version | Licence | Livré dans | Source / licence |
 |---|---|---|---|---|
 | Eclipse Temurin (OpenJDK), runtime réduit par jlink | 21.0.8 | GPL-2.0-only WITH Classpath-exception-2.0 (+ composants listés dans `runtime/Contents/Home/legal/`) | bureau (`Sceau.app/Contents/runtime`) ; serveur (image `eclipse-temurin:21-jre`) | <https://adoptium.net/> · <https://openjdk.org/legal/gplv2+ce.html> |
-| Skia (lié dans `libskiko-macos-arm64.dylib`) | via Skiko 0.150.1 | BSD-3-Clause (à confirmer : autres bibliothèques natives liées) | bureau | <https://skia.org/> · <https://github.com/JetBrains/skiko> |
+| Skia (lié dans la bibliothèque native Skiko : `libskiko-macos-arm64.dylib`, `skiko-windows-x64.dll`, `libskiko-linux-x64.so`) | via Skiko 0.150.1 | BSD-3-Clause (à confirmer : autres bibliothèques natives liées) | bureau | <https://skia.org/> · <https://github.com/JetBrains/skiko> |
 | Adobe Font Metrics (AFM) des 14 polices standard PDF (dans `pdfbox.jar`) | via PDFBox 3.0.8 | Licence Adobe AFM (permissive, conserver l'avis) | bureau + serveur | voir `META-INF/LICENSE` de `pdfbox-3.0.8.jar` |
 | Liberation Sans Regular (`LiberationSans-Regular.ttf`, dans `pdfbox.jar`) | via PDFBox 3.0.8 | OFL-1.1 | bureau + serveur | <https://github.com/liberationfonts/liberation-fonts> |
 | Adobe Glyph List, Zapf Dingbats Glyph List, CMaps Adobe (dans `pdfbox.jar`/`fontbox.jar`) | via PDFBox 3.0.8 | BSD-3-Clause (Adobe) | bureau + serveur | voir `META-INF/LICENSE` de PDFBox |

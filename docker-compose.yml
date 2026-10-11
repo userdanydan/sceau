@@ -29,7 +29,7 @@ services:
       SCEAU_DB_USER: sceau
       SCEAU_DB_PASSWORD: ${SCEAU_DB_PASSWORD}
       SCEAU_MASTER_KEY: ${SCEAU_MASTER_KEY:?lancer scripts/init-env.sh}
-      SCEAU_PUBLISH_TOKEN: ${SCEAU_PUBLISH_TOKEN:?lancer scripts/init-env.sh}
+      SCEAU_ADMIN_TOKEN: ${SCEAU_ADMIN_TOKEN:?lancer scripts/init-env.sh}
     ports:
       - "127.0.0.1:8080:8080"
     read_only: true

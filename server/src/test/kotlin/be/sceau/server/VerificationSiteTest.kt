@@ -53,7 +53,8 @@ class VerificationSiteTest {
     @Autowired lateinit var service: SealService
     @Autowired lateinit var limits: be.sceau.server.web.RateLimitFilter
 
-    private val token = "Bearer jeton-de-test-suffisamment-long-0123456789"
+    private val admin = "Bearer jeton-de-test-suffisamment-long-0123456789"
+    private val code = "0123456789ABCDEFGHJKMNPQRS"
     private val start = java.time.Instant.parse("2026-10-07T12:00:00Z")
     private val seal = PublishedSeal("E4X10T4QZXSV", "Jean Dupont", "Pour accord sous réserve", ReservationType.CLAUSE_REFUSAL, "2026-10-07T12:05:30Z", demo = false)
 
@@ -65,16 +66,26 @@ class VerificationSiteTest {
         limits.reset()
     }
 
-    private fun publish(s: PublishedSeal = seal, months: Int = 12, auth: String? = token) =
+    private fun publish(s: PublishedSeal = seal, months: Int = 12, withdrawal: String = code) =
         mvc.perform(post("/api/seals").contentType(MediaType.APPLICATION_JSON)
-            .content(Json.encodeToString(PublishRequest.serializer(), PublishRequest(s, months)))
-            .apply { if (auth != null) header("Authorization", auth) })
+            .content(Json.encodeToString(PublishRequest.serializer(), PublishRequest(s, months, withdrawal))))
+
+    private fun withdraw(id: String, auth: String?) =
+        mvc.perform(delete("/api/seals/$id").apply { if (auth != null) header("Authorization", auth) })
 
     @Test
-    fun `seul le détenteur du jeton peut publier`() {
-        publish(auth = null).andExpect(status().isUnauthorized)
-        publish(auth = "Bearer mauvais-jeton-mais-assez-long-pour-etre-teste").andExpect(status().isUnauthorized)
+    fun `n'importe quelle copie de l'appli publie sans compte ni jeton, mais jamais sans code de retrait`() {
+        publish(withdrawal = "trop-court").andExpect(status().isBadRequest)
         mvc.perform(get("/V/E4X10T4QZXSV")).andExpect(status().isNotFound)
+        publish().andExpect(status().isCreated)
+        mvc.perform(get("/V/E4X10T4QZXSV")).andExpect(status().isOk)
+    }
+
+    @Test
+    fun `une date illisible, un nom trop long ou une mention trop longue sont refusés avant d'atteindre la page publique`() {
+        publish(seal.copy(signedAt = "pas une date")).andExpect(status().isBadRequest)
+        publish(seal.copy(signerName = "a".repeat(201))).andExpect(status().isBadRequest)
+        publish(seal.copy(mentionText = "a".repeat(501))).andExpect(status().isBadRequest)
     }
 
     @Test
@@ -115,12 +126,30 @@ class VerificationSiteTest {
     }
 
     @Test
-    fun `retiré par son signataire, le sceau disparaît, et la réponse ne révèle pas s'il existait`() {
+    fun `seul le code de retrait du sceau le retire, et la réponse ne révèle pas s'il existait`() {
         publish()
-        mvc.perform(delete("/api/seals/E4X10T4QZXSV").header("Authorization", token)).andExpect(status().isNoContent)
+        withdraw("E4X10T4QZXSV", null).andExpect(status().isUnauthorized)
+        withdraw("E4X10T4QZXSV", code).andExpect(status().isUnauthorized) // sans le préfixe « Bearer »
+        withdraw("E4X10T4QZXSV", "Bearer " + code.replace('0', '1')).andExpect(status().isForbidden)
+        mvc.perform(get("/V/E4X10T4QZXSV")).andExpect(status().isOk)
+        withdraw("E4X10T4QZXSV", "Bearer $code").andExpect(status().isNoContent)
         mvc.perform(get("/V/E4X10T4QZXSV")).andExpect(status().isNotFound)
-        mvc.perform(delete("/api/seals/ZZZZZZZZZZZZ").header("Authorization", token)).andExpect(status().isNoContent)
-        mvc.perform(delete("/api/seals/E4X10T4QZXSV")).andExpect(status().isUnauthorized)
+        withdraw("ZZZZZZZZZZZZ", "Bearer $code").andExpect(status().isNoContent)
+    }
+
+    @Test
+    fun `l'administrateur retire un sceau abusif sans en connaître le code`() {
+        publish()
+        withdraw("E4X10T4QZXSV", admin).andExpect(status().isNoContent)
+        mvc.perform(get("/V/E4X10T4QZXSV")).andExpect(status().isNotFound)
+    }
+
+    @Test
+    fun `un sceau publié avant les codes de retrait ne se retire que par l'administrateur`() {
+        publish()
+        jdbc.sql("update published_seal set withdrawal_mac = null").update()
+        withdraw("E4X10T4QZXSV", "Bearer $code").andExpect(status().isForbidden)
+        withdraw("E4X10T4QZXSV", admin).andExpect(status().isNoContent)
     }
 
     @Test
@@ -149,12 +178,50 @@ class VerificationSiteTest {
     fun `un PDF signé déposé est dit intact, mais son certificat est dit non vérifié, avec l'indication technique`() {
         mvc.perform(multipart("/verifier").file(MockMultipartFile("pdf", "contrat.pdf", "application/pdf", signedPdf())).header("Accept-Language", "fr"))
             .andExpect(status().isOk)
-            .andExpect(content().string(containsString("Document intact depuis la signature")))
+            .andExpect(content().string(containsString("Signature intacte")))
             .andExpect(content().string(containsString("Nom inscrit dans le certificat : Démo Sceau")))
             .andExpect(content().string(containsString("Certificat : non vérifié")))
             .andExpect(content().string(containsString("non vérifié auprès d'une autorité reconnue")))
             .andExpect(content().string(containsString("INDETERMINATE")))
-            .andExpect(content().string(not(containsString("Signature intacte"))))
+            .andExpect(content().string(not(containsString("modifié ou complété après la dernière signature"))))
+    }
+
+    @Test
+    fun `un PDF complété après sa signature est signalé en alerte, avant le détail des signatures`() {
+        val completed = signedPdf() + "\n% ajout\n".encodeToByteArray()
+        mvc.perform(multipart("/verifier").file(MockMultipartFile("pdf", "contrat.pdf", "application/pdf", completed)).header("Accept-Language", "fr"))
+            .andExpect(status().isOk)
+            .andExpect(content().string(containsString("role=\"alert\">ATTENTION : ce PDF a été modifié ou complété après la dernière signature")))
+    }
+
+    @Test
+    fun `la page d'un sceau propose de la signaler par un courriel prérempli au contact unique`() {
+        publish()
+        mvc.perform(get("/V/E4X10T4QZXSV").header("Accept-Language", "fr"))
+            .andExpect(content().string(containsString("href=\"mailto:${be.sceau.core.Product.CONTACT_EMAIL}?subject=Signalement%20du%20sceau%20E4X10T4QZXSV")))
+            .andExpect(content().string(containsString("Signaler cette page")))
+    }
+
+    @Test
+    fun `les conditions nomment l'éditeur, excluent la garantie sans exclure la faute intentionnelle, et décrivent le signalement`() {
+        mvc.perform(get("/conditions").header("Accept-Language", "fr"))
+            .andExpect(status().isOk)
+            .andExpect(content().string(containsString("édités par ${be.sceau.core.Product.CONTACT_NAME}")))
+            .andExpect(content().string(containsString("fourni « tel quel »")))
+            .andExpect(content().string(containsString("ne s'applique pas en cas de faute intentionnelle")))
+            .andExpect(content().string(containsString("Signaler un abus")))
+            .andExpect(content().string(containsString("Version du ${be.sceau.core.Product.TERMS_DATE}")))
+    }
+
+    @Test
+    fun `la page Télécharger explique Sceau et le mode d'emploi eID, même avant la première version`() {
+        mvc.perform(get("/telecharger").header("Accept-Language", "fr"))
+            .andExpect(status().isOk)
+            .andExpect(content().string(containsString("ne sont pas encore disponibles")))
+            .andExpect(content().string(containsString("Installer le logiciel eID officiel")))
+            .andExpect(content().string(containsString("numéro de registre national")))
+            .andExpect(content().string(containsString("LGPL 2.1")))
+        mvc.perform(get("/telecharger").header("Accept-Language", "nl")).andExpect(content().string(containsString("Handleiding met uw eID-kaart")))
     }
 
     @Test

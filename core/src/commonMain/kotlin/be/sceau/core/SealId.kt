@@ -29,15 +29,18 @@ object SealId {
     }
 
     /** Les [LENGTH] premiers groupes de 5 bits de [digest], en base 32 : déterministe, donc vérifiable par quiconque a le document. */
-    fun fromDigest(digest: ByteArray): String {
-        require(digest.size * 8 >= LENGTH * 5) { "digest too short for a $LENGTH-character id" }
-        val sb = StringBuilder(LENGTH)
+    fun fromDigest(digest: ByteArray): String = base32(digest, LENGTH)
+
+    /** Les [length] premiers groupes de 5 bits de [bytes], en base 32 de Crockford. */
+    internal fun base32(bytes: ByteArray, length: Int): String {
+        require(bytes.size * 8 >= length * 5) { "too few bytes for a $length-character code" }
+        val sb = StringBuilder(length)
         var buffer = 0
         var bits = 0
         var i = 0
-        while (sb.length < LENGTH) {
+        while (sb.length < length) {
             if (bits < 5) {
-                buffer = (buffer shl 8) or (digest[i++].toInt() and 0xFF)
+                buffer = (buffer shl 8) or (bytes[i++].toInt() and 0xFF)
                 bits += 8
             }
             bits -= 5

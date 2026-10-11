@@ -10,6 +10,7 @@ import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertNotEquals
 import kotlin.test.assertNull
+import kotlin.test.assertTrue
 
 /** Chiffrement au repos des sceaux publiés (voir l'en-tête de [SealVault]). */
 class SealVaultTest {
@@ -47,6 +48,17 @@ class SealVaultTest {
     }
 
     @Test
+    fun `l'empreinte du code de retrait ne vaut que pour son sceau et son code`() {
+        val lookup = vault.lookup(seal.sealId)
+        val code = "0123456789ABCDEFGHJKMNPQRS"
+        val stored = vault.withdrawalMac(lookup, code)
+        assertTrue(vault.withdrawalMatches(lookup, code, stored))
+        assertFalse(vault.withdrawalMatches(lookup, code.replace('0', '1'), stored))
+        assertFalse(vault.withdrawalMatches(vault.lookup("0123456789AB"), code, stored), "recopiée sur une autre ligne, elle ne vaut rien")
+        assertFalse(SealVault(ByteArray(32) { 7 }).withdrawalMatches(lookup, code, stored), "une autre clé maîtresse ne la reconnaît pas")
+    }
+
+    @Test
     fun `chaque chiffrement tire un nonce neuf`() {
         assertNotEquals(vault.seal(seal).nonce.toList(), vault.seal(seal).nonce.toList())
     }
@@ -54,7 +66,7 @@ class SealVaultTest {
     @Test
     fun `une clé maîtresse trop courte ou un jeton faible empêchent le démarrage`() {
         assertFailsWith<IllegalArgumentException> { SealVault(ByteArray(16)) }
-        assertFailsWith<IllegalArgumentException> { AppProperties(masterKey = "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=", publishToken = "court") }
-        assertFailsWith<IllegalArgumentException> { AppProperties(masterKey = "", publishToken = "x".repeat(40)) }
+        assertFailsWith<IllegalArgumentException> { AppProperties(masterKey = "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=", adminToken = "court") }
+        assertFailsWith<IllegalArgumentException> { AppProperties(masterKey = "", adminToken = "x".repeat(40)) }
     }
 }

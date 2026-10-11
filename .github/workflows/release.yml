@@ -1,0 +1,109 @@
+# Publication d'une version de l'appli bureau : installateurs macOS, Windows et Linux, déposés sur /telecharger.
+# Déclenché par un tag `v<version>` (ex. v1.0.0), qui doit être égal à `appVersion` de desktopApp/build.gradle.kts.
+#
+# Pourquoi une machine par système : jpackage ne fabrique un .dmg que sous macOS, un .msi que sous Windows, un .deb
+# que sous Linux. Chaque installateur est d'abord essayé (`--self-test` : l'appli empaquetée signe et vérifie un PDF
+# avec la clé de démonstration ; un module Java manquant dans le runtime réduit échouerait ici, pas chez l'utilisateur).
+# Pas de tag pour chaque push : les minutes macOS comptent 10 fois dans le quota gratuit de GitHub.
+# Actions épinglées par empreinte de commit (et non par étiquette, qu'un tiers peut déplacer) : les jobs qui
+# déploient tiennent la clé SSH de la VM. Dependabot (.github/dependabot.yml) propose les mises à jour.
+name: Publication
+on:
+  push:
+    tags: ['v*.*.*']
+concurrency:
+  group: release
+  cancel-in-progress: false
+permissions:
+  contents: read
+jobs:
+  package:
+    strategy:
+      fail-fast: true
+      matrix:
+        os: [macos-latest, windows-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    defaults:
+      run: { shell: bash }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { fetch-depth: 0 }
+      - name: Le tag correspond à la version de l'appli, et son commit est sur main
+        run: |
+          # Un tag posé sur une branche quelconque ne publie rien : seul ce qui est sur main (donc passé par la CI) part.
+          git fetch --no-tags origin main
+          git merge-base --is-ancestor "$GITHUB_SHA" origin/main || { echo "le commit du tag n'est pas sur main" >&2; exit 1; }
+          version="$(sed -n 's/^val appVersion = "\(.*\)"$/\1/p' desktopApp/build.gradle.kts)"
+          test "v$version" = "$GITHUB_REF_NAME" || { echo "tag $GITHUB_REF_NAME ≠ appVersion $version" >&2; exit 1; }
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+      - uses: actions/setup-java@de7274f081f381c8f8158605e0321c36c376e2e6 # v6.0.1
+        with: { distribution: temurin, java-version: 21 }
+      - uses: gradle/actions/setup-gradle@3f5f9adaf7d9fecd50b5935e54106014257a94e6 # v6.4.0
+      - name: Tests de l'appli
+        run: ./gradlew :core:jvmTest :signing:test :stamp:test :desktopApp:jvmTest
+      - name: Appli empaquetée, puis auto-test
+        run: |
+          ./gradlew :desktopApp:createDistributable
+          app=desktopApp/build/compose/binaries/main/app
+          case "$RUNNER_OS" in
+            macOS) "$app/Sceau.app/Contents/MacOS/Sceau" --self-test ;;
+            Linux) "$(find "$app" -path '*/bin/*' -type f -perm -u+x | head -1)" --self-test ;;
+            Windows)
+              # Lanceur d'appli graphique : pas de console, on lit seulement son code de sortie.
+              exe="$(find "$app" -name 'Sceau.exe' | head -1)"
+              pwsh -Command "\$p = Start-Process -FilePath '$exe' -ArgumentList '--self-test' -Wait -PassThru -NoNewWindow; exit \$p.ExitCode" ;;
+          esac
+      - name: Installateur
+        run: ./gradlew :desktopApp:packageDistributionForCurrentOS
+      - name: Code source de DSS (exigé par la LGPL), une seule fois
+        if: runner.os == 'Linux'
+        run: ./gradlew :desktopApp:dssSourcesZip
+      - name: Rassembler sous des noms versionnés
+        run: |
+          mkdir -p out
+          bin=desktopApp/build/compose/binaries/main
+          case "$RUNNER_OS" in
+            macOS) cp "$bin"/dmg/*.dmg "out/Sceau-$VERSION-macos-arm64.dmg" ;;
+            Windows) cp "$bin"/msi/*.msi "out/Sceau-$VERSION-windows-x64.msi" ;;
+            Linux)
+              cp "$bin"/deb/*.deb "out/sceau-$VERSION-linux-amd64.deb"
+              cp desktopApp/build/legal/dss-sources.zip "out/dss-sources-$VERSION.zip"
+              cp licenses/LGPL-2.1.txt out/LGPL-2.1.txt ;;
+          esac
+          ls -la out
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: sceau-${{ runner.os }}
+          path: out/
+          retention-days: 7
+
+  publish:
+    needs: package
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with: { path: dist, merge-multiple: true }
+      - name: Clé de déploiement et empreinte du serveur
+        env:
+          SSH_KEY: ${{ secrets.SCEAU_DEPLOY_SSH_KEY }}
+          KNOWN_HOSTS: ${{ secrets.SCEAU_KNOWN_HOSTS }}
+        run: |
+          install -m 700 -d ~/.ssh
+          printf '%s\n' "$SSH_KEY" > ~/.ssh/deploy && chmod 600 ~/.ssh/deploy
+          printf '%s\n' "$KNOWN_HOSTS" > ~/.ssh/known_hosts_sceau
+      - name: Dépôt sur la VM et manifeste
+        env:
+          SCEAU_HOST: ${{ vars.SCEAU_HOST }}
+          SCEAU_SSH_KEY: /home/runner/.ssh/deploy
+          SCEAU_KNOWN_HOSTS: /home/runner/.ssh/known_hosts_sceau
+        run: sh deploy/oracle/publish-downloads.sh "${GITHUB_REF_NAME#v}" dist
+      - name: La page propose bien cette version
+        # Variable passée par l'environnement, jamais interpolée dans le script (pas d'injection de commande).
+        env:
+          SCEAU_DOMAIN: ${{ vars.SCEAU_DOMAIN }}
+        run: curl -fsS "https://$SCEAU_DOMAIN/telecharger" | grep -q "${GITHUB_REF_NAME#v}"
+      - if: always()
+        run: rm -f ~/.ssh/deploy

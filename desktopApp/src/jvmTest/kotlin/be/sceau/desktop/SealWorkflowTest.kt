@@ -21,6 +21,7 @@ import java.time.ZoneId
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 /**
@@ -107,13 +108,16 @@ class SealWorkflowTest {
     }
 
     @Test
-    fun `contresigner garde la première signature intacte`() {
+    fun `contresigner garde la première signature intacte, mais elle ne couvre que la version antérieure`() {
         val first = workflow.sign(input(TestPdfs.contract(), SignatureIntent(Mention.AGREED)), key).signedPdf
         val beside = Placement.defaultFor(1, a4).let { it.copy(yPt = it.yPt + it.heightPt + 10f) }
         val second = workflow.sign(input(first, SignatureIntent(Mention.RECEIVED), beside), demoKey()).signedPdf
         val checks = PadesVerifier.verify(second)
         assertEquals(2, checks.size)
         assertTrue(checks.all { it.intact })
+        // La seconde couvre tout le fichier : pas d'alerte de document complété, mais la première est dite antérieure.
+        assertEquals(1, checks.count { !it.coversWholeDocument })
+        assertFalse(PadesVerifier.modifiedAfterLastSignature(checks))
     }
 
     @Test
@@ -191,5 +195,20 @@ class SealRegistryTest {
         val file = File(dir, "seals.json").apply { writeText("{not json") }
         assertEquals(emptyList(), SealRegistry(file).all())
         assertTrue(File(dir, "seals.json.corrupt").exists())
+    }
+
+    @Test
+    fun `à l'échéance de la publication, le registre efface de lui-même le code de retrait`() {
+        val file = File(Files.createTempDirectory("sceau").toFile(), "seals.json")
+        var now = Instant.parse("2026-10-11T10:00:00Z")
+        val registry = SealRegistry(file) { now }
+        registry.add(be.sceau.core.SealRecord("E4X10T4QZXSV", "00", be.sceau.core.Mention.AGREED, null, "2026-10-11T10:00:00Z", "https://x/V/E4X10T4QZXSV"))
+        registry.markPublished("E4X10T4QZXSV", true, "0123456789ABCDEFGHJKMNPQRS", Instant.parse("2026-11-11T10:00:00Z"))
+        assertEquals("0123456789ABCDEFGHJKMNPQRS", registry.find("E4X10T4QZXSV")?.withdrawalCode, "encore utile avant l'échéance")
+        now = Instant.parse("2026-11-11T10:00:00Z")
+        val record = registry.find("E4X10T4QZXSV")!!
+        assertEquals(null, record.withdrawalCode)
+        assertEquals(false, record.published)
+        assertFalse("0123456789ABCDEFGHJKMNPQRS" in file.readText(), "effacé du fichier lui-même, pas seulement masqué")
     }
 }

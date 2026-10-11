@@ -32,16 +32,18 @@ class SealControllerTest {
     /** Publication simulée : enregistre les appels au lieu de toucher le réseau. */
     private class FakePublisher : SealPublisher() {
         val published = mutableListOf<String>()
-        val withdrawn = mutableListOf<String>()
-        override fun publish(baseUrl: String, token: String, seal: be.sceau.core.PublishedSeal, retentionMonths: Int) = Outcome.OK.also { published += seal.sealId }
-        override fun withdraw(baseUrl: String, token: String, sealId: String) = Outcome.OK.also { withdrawn += sealId }
+        val withdrawn = mutableListOf<Pair<String, String>>()
+        var publishOutcome = Outcome.OK
+        override fun publish(baseUrl: String, seal: be.sceau.core.PublishedSeal, retentionMonths: Int, withdrawalCode: String) =
+            publishOutcome.also { if (it == Outcome.OK) published += seal.sealId }
+        override fun withdraw(baseUrl: String, sealId: String, withdrawalCode: String) = Outcome.OK.also { withdrawn += sealId to withdrawalCode }
     }
     private val publisher = FakePublisher()
-    private val secrets = MemorySecret()
+    private val code = "0123456789ABCDEFGHJKMNPQRS"
 
     private fun TestScope.controller() = SealController(
         scope = this, settings = settings, workflow = SealWorkflow(SealRegistry(File(dir, "seals.json"))),
-        io = StandardTestDispatcher(testScheduler), demoKey = DemoKey(), publisher = publisher, secrets = secrets,
+        io = StandardTestDispatcher(testScheduler), demoKey = DemoKey(), publisher = publisher, newWithdrawalCode = { code },
     ).apply { keyChoice = KeyChoice.DEMO }
 
     private fun pdfFile(pages: Int = 3) = File(dir, "contrat.pdf").apply { writeBytes(TestPdfs.contract(pages)) }
@@ -106,32 +108,68 @@ class SealControllerTest {
     }
 
     @Test
-    fun `publier après la signature, puis retirer, est reflété dans le registre`() = runTest {
+    fun `publier sans compte garde le code de retrait au registre, qui sert au retrait puis est effacé`() = runTest {
         val c = controller()
         c.enablePublishing(true)
-        c.savePublishToken("jeton-local")
+        c.acceptTerms(true)
         c.openDocument(pdfFile())
         c.sign { File(dir, "out.pdf") }
         advanceUntilIdle()
         val id = c.lastResult!!.record.sealId
         assertEquals(listOf(id), publisher.published)
         assertTrue(c.workflowRecordPublished())
+        assertEquals(code, SealRegistry(File(dir, "seals.json")).find(id)?.withdrawalCode)
         c.withdrawLast()
         advanceUntilIdle()
-        assertEquals(listOf(id), publisher.withdrawn)
+        assertEquals(listOf(id to code), publisher.withdrawn)
         assertEquals(false, c.workflowRecordPublished())
+        assertNull(SealRegistry(File(dir, "seals.json")).find(id)?.withdrawalCode, "un code qui ne sert plus n'est pas gardé")
     }
 
     @Test
-    fun `sans jeton, le document est signé mais rien n'est publié`() = runTest {
+    fun `si le serveur refuse la publication, le document reste signé et aucun code n'est gardé`() = runTest {
+        publisher.publishOutcome = SealPublisher.Outcome.REJECTED
+        val c = controller()
+        c.enablePublishing(true)
+        c.acceptTerms(true)
+        c.openDocument(pdfFile())
+        c.sign { File(dir, "out.pdf") }
+        advanceUntilIdle()
+        assertEquals(c.tr(K.PUBLISH_FAILED_REJECTED), c.publishMessage)
+        assertNotNull(c.lastResult)
+        assertNull(SealRegistry(File(dir, "seals.json")).find(c.lastResult!!.record.sealId)?.withdrawalCode)
+    }
+
+    @Test
+    fun `sans accord aux conditions d'utilisation en vigueur, le document est signé mais rien n'est publié`() = runTest {
         val c = controller()
         c.enablePublishing(true)
         c.openDocument(pdfFile())
         c.sign { File(dir, "out.pdf") }
         advanceUntilIdle()
-        assertEquals(c.tr(K.PUBLISH_TOKEN_MISSING), c.publishMessage)
+        assertEquals(c.tr(K.PUBLISH_TERMS_REQUIRED), c.publishMessage)
         assertTrue(publisher.published.isEmpty())
         assertNotNull(c.lastResult)
+    }
+
+    @Test
+    fun `l'accord porte sur une version des conditions, une version plus ancienne est redemandée`() = runTest {
+        settings.put("termsAccepted", "2020-01-01")
+        assertEquals(false, controller().termsAccepted)
+        controller().acceptTerms(true)
+        assertTrue(controller().termsAccepted, "mémorisé d'une session à l'autre")
+    }
+
+    @Test
+    fun `sans code de retrait sur cet ordinateur, le retrait renvoie vers le contact du site`() = runTest {
+        val c = controller()
+        c.openDocument(pdfFile())
+        c.sign { File(dir, "out.pdf") }
+        advanceUntilIdle()
+        c.withdrawLast()
+        advanceUntilIdle()
+        assertEquals(c.tr(K.WITHDRAW_NO_CODE, be.sceau.core.Product.CONTACT_EMAIL), c.publishMessage)
+        assertTrue(publisher.withdrawn.isEmpty())
     }
 
     @Test
@@ -180,7 +218,6 @@ class SealControllerTest {
     fun `annuler le choix de l'emplacement ne signe rien, n'enregistre rien, ne publie rien`() = runTest {
         val c = controller()
         c.enablePublishing(true)
-        c.savePublishToken("jeton-local")
         c.openDocument(pdfFile())
         c.sign { null }
         advanceUntilIdle()
@@ -227,11 +264,12 @@ class SealControllerTest {
     }
 
     @Test
-    fun `l'adresse de vérification locale déclenche l'avertissement près du bouton Signer`() = runTest {
+    fun `par défaut le QR mène au site public, une adresse locale déclenche l'avertissement près du bouton Signer`() = runTest {
         val c = controller()
-        assertTrue(c.localBaseWarning) // http://localhost:8080 par défaut
-        c.updateVerificationBase("https://sceau.example.be")
+        assertEquals(be.sceau.core.Product.SITE_URL, c.verificationBase)
         assertEquals(false, c.localBaseWarning)
+        c.updateVerificationBase("http://localhost:8080")
+        assertTrue(c.localBaseWarning)
     }
 
     @Test

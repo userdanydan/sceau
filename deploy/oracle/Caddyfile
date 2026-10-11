@@ -1,8 +1,27 @@
 # Frontal HTTPS du site de vérification. Caddy obtient et renouvelle seul le certificat Let's Encrypt du domaine.
 #
-# Pas de journal d'accès (pas de directive `log`) : une ligne par visite contiendrait l'adresse IP et l'identifiant
-# du sceau consulté, des données personnelles sans utilité ici (RGPD, minimisation). Les erreurs de Caddy restent
-# visibles dans `docker compose logs caddy`.
+# Journaux (RGPD, minimisation) : pas de journal d'accès (pas de directive `log` dans le site), qui contiendrait par
+# visite l'adresse IP et l'identifiant du sceau consulté. Restent les messages d'erreur de Caddy, utiles en cas de
+# panne ; on en retire l'adresse IP, l'URL et les en-têtes de la requête, et on écarte les messages de la bibliothèque
+# standard de Go (« TLS handshake error from <IP> »), où l'adresse est dans le texte même et ne peut pas être filtrée.
+# La page /confidentialite le dit ; ce qu'il en reste se lit par `docker compose logs caddy`.
+{
+	log default {
+		output stderr
+		format filter {
+			wrap json
+			fields {
+				request>remote_ip delete
+				request>remote_port delete
+				request>client_ip delete
+				request>uri delete
+				request>headers delete
+			}
+		}
+		exclude http.stdlib
+	}
+}
+
 {$SCEAU_DOMAIN} {
 	encode zstd gzip
 	header {
@@ -13,9 +32,9 @@
 	# Le reste des en-têtes de sécurité (CSP, no-referrer, no-store…) est posé par le serveur Sceau lui-même.
 
 	# Taille maximale du corps des requêtes, coupée ici avant d'atteindre Java (413 au-delà). Sans elle, un anonyme
-	# pouvait envoyer à `POST /api/seals` un JSON sans fin, que Spring lit en entier avant même de contrôler le jeton :
-	# mémoire du serveur épuisée. Seul le dépôt d'un PDF sur /verifier a besoin de place : 21 Mo, la limite que le
-	# serveur applique déjà (application.yaml, multipart). Tout le reste, dont la publication d'un sceau (quelques
+	# pouvait envoyer à `POST /api/seals` un JSON sans fin, que Spring lit en entier avant même de contrôler quoi que ce
+	# soit : mémoire du serveur épuisée. Seul le dépôt d'un PDF sur /verifier a besoin de place : 21 Mo, la limite que
+	# le serveur applique déjà (application.yaml, multipart). Tout le reste, dont la publication d'un sceau (quelques
 	# centaines d'octets de JSON), tient largement dans 64 Ko.
 	request_body {
 		max_size 21MB
@@ -25,5 +44,21 @@
 		max_size 64KB
 	}
 
-	reverse_proxy server:8080
+	# Installateurs et fichiers de licence, déposés par le pipeline de publication (lecture seule). Servis par Caddy :
+	# Java ne lit jamais ces fichiers. Pas de liste du dossier (pas de `browse`) : la page /telecharger les présente,
+	# avec leurs empreintes. Téléchargement forcé (attachment) et nosniff : un fichier n'est jamais affiché ni
+	# interprété par le navigateur.
+	handle_path /telechargements/* {
+		root * /srv/downloads
+		header {
+			Content-Disposition attachment
+			X-Content-Type-Options nosniff
+			Content-Security-Policy "default-src 'none'"
+		}
+		file_server
+	}
+
+	handle {
+		reverse_proxy server:8080
+	}
 }

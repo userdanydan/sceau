@@ -10,8 +10,10 @@ plugins {
 }
 
 /**
- * Numéro de version de l'appli : défini ICI, une seule fois. Il sert au paquet macOS (`packageVersion`) et, par le
- * fichier généré ci-dessous, à l'écran « À propos » : les deux ne peuvent donc pas diverger.
+ * Numéro de version de l'appli : défini ICI, une seule fois. Il sert aux paquets (`packageVersion`) et, par le
+ * fichier généré ci-dessous, à l'écran « À propos » : les deux ne peuvent donc pas diverger. Pour publier une
+ * version : changer ce numéro, committer, puis poser le tag `v<numéro>` ; le pipeline de publication refuse un tag
+ * qui ne correspond pas (.github/workflows/release.yml).
  */
 val appVersion = "1.0.0"
 
@@ -38,9 +40,32 @@ val generateBuildInfo by tasks.registering {
 val bundledLegalDir = layout.buildDirectory.dir("generated/legal/resources")
 val bundleLegal by tasks.registering(Copy::class) {
     into(bundledLegalDir.map { it.dir("licenses") })
-    from(rootProject.file("LICENSE")) { rename { "LICENSE-EUPL-1.2.txt" } }
+    from(rootProject.file("LICENSE")) { rename { "LICENSE.txt" } }
     from(rootProject.file("THIRD-PARTY-NOTICES.md"))
     from(rootProject.file("licenses/LGPL-2.1.txt"))
+}
+
+/**
+ * Code source de EU DSS, tel qu'embarqué dans l'appli, en une archive : la LGPL-2.1 (section 6) oblige à le fournir
+ * avec l'appli, puisque celle-ci n'est plus elle-même publiée sous licence libre. Les archives `-sources` officielles
+ * de chaque module DSS présent à l'exécution sont prises sur Maven Central, à la version exacte livrée. Le pipeline de
+ * publication dépose l'archive à côté des installateurs (page /telecharger).
+ */
+val dssSourcesZip by tasks.registering(Zip::class) {
+    val runtime = configurations.named("jvmRuntimeClasspath")
+    val sources = runtime.map { conf ->
+        val dss = conf.resolvedConfiguration.resolvedArtifacts
+            .map { it.moduleVersion.id }
+            .filter { it.group == "eu.europa.ec.joinup.sd-dss" }
+            .distinct()
+        configurations.detachedConfiguration(
+            *dss.map { dependencies.create("${it.group}:${it.name}:${it.version}:sources") }.toTypedArray(),
+        ).apply { isTransitive = false }
+    }
+    from(sources)
+    from(rootProject.file("licenses/LGPL-2.1.txt"))
+    archiveFileName.set("dss-sources.zip")
+    destinationDirectory.set(layout.buildDirectory.dir("legal"))
 }
 
 kotlin {
@@ -77,11 +102,16 @@ compose.desktop {
     application {
         mainClass = "be.sceau.desktop.MainKt"
         nativeDistributions {
-            targetFormats(TargetFormat.Dmg)
+            // Un format par système, chacun construit sur son propre système par le pipeline de publication
+            // (.github/workflows/release.yml) : jpackage ne sait pas fabriquer un .msi ailleurs que sous Windows.
+            targetFormats(TargetFormat.Dmg, TargetFormat.Msi, TargetFormat.Deb)
             packageName = "Sceau"
             packageVersion = appVersion
-            description = "Sceau personnel signé avec la carte eID belge"
-            vendor = "Sceau"
+            description = "Signature de PDF avec la carte eID belge et cachet armorié"
+            vendor = "Daniel Dan"
+            copyright = "© 2026 Daniel Dan. Tous droits réservés. Logiciel gratuit, voir LICENSE."
+            // Licence montrée par l'installateur (Windows) et jointe au paquet : celle du dépôt, une seule version.
+            licenseFile.set(rootProject.file("LICENSE"))
             // Le runtime embarqué est réduit à ces modules. jdk.crypto.cryptoki = SunPKCS11, le pont vers le
             // middleware eID : sans lui l'appli empaquetée ne parle pas à la carte, alors que `run` fonctionne.
             // `Sceau --self-test` (SelfTest.kt) détecte un module manquant.
@@ -90,6 +120,24 @@ compose.desktop {
                 bundleID = "be.sceau.desktop"
                 // Cachet de cire dessiné pour Sceau (desktopApp/icons/MakeIcon.java), sans emblème officiel ni logo tiers.
                 iconFile.set(project.file("icons/sceau.icns"))
+            }
+            windows {
+                iconFile.set(project.file("icons/sceau.ico"))
+                // Identifiant FIXE du produit pour Windows : c'est lui qui fait qu'une nouvelle version remplace
+                // l'ancienne au lieu de s'installer à côté. Ne jamais le changer.
+                upgradeUuid = "6d0f3c1e-8b2a-4f5e-9c47-3a1d2b8e5f60"
+                menuGroup = "Sceau"
+                shortcut = true
+                // Installation pour l'utilisateur courant : pas de droits administrateur à demander.
+                perUserInstall = true
+            }
+            linux {
+                iconFile.set(project.file("icons/sceau.png"))
+                packageName = "sceau"
+                debMaintainer = "helloihaveaquestion@laposte.net"
+                menuGroup = "Office"
+                appCategory = "Office"
+                shortcut = true
             }
         }
     }

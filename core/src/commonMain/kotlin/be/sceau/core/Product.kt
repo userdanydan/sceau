@@ -10,14 +10,31 @@ package be.sceau.core
 object Product {
     const val NAME = "Sceau"
 
-    /** Responsable du logiciel et du site : à changer ICI SEULEMENT. */
-    const val CONTACT_NAME = "Dan"
+    /**
+     * Éditeur du logiciel et responsable du traitement du site : à changer ICI SEULEMENT. Nom complet exigé par le
+     * RGPD (art. 13.1.a) et pour les mentions légales (docs/qualification-reglementaire.md).
+     */
+    const val CONTACT_NAME = "Daniel Dan"
 
     /** Adresse pour toute question, signalement de sécurité, d'accessibilité ou de données : à changer ICI SEULEMENT. */
     const val CONTACT_EMAIL = "helloihaveaquestion@laposte.net"
 
-    /** Licence du logiciel (identifiant SPDX) ; le texte officiel est dans le fichier `LICENSE` à la racine du dépôt. */
-    const val LICENSE_SPDX = "EUPL-1.2"
+    /**
+     * Le site de vérification public : adresse par défaut des QR imprimés par l'appli, et page de téléchargement.
+     * Elle est gravée dans chaque cachet émis : la changer ne change pas les cachets déjà imprimés (d'où l'intérêt, à
+     * terme, d'un domaine qui appartienne au responsable, voir docs/revues/2026-10-11.md).
+     */
+    const val SITE_URL = "https://sceau-dan.duckdns.org"
+
+    /**
+     * Licence du logiciel : gratuit, propriétaire (tous droits réservés), décision de l'éditeur du 2026-10-11 qui
+     * remplace l'EUPL-1.2. Identifiant SPDX « LicenseRef » : une licence propre, dont le texte est le fichier `LICENSE`
+     * et la page /conditions. Les composants libres embarqués gardent leur licence (THIRD-PARTY-NOTICES.md).
+     */
+    const val LICENSE_SPDX = "LicenseRef-Sceau-Freeware"
+
+    /** Date de la version en vigueur des conditions d'utilisation (page /conditions, et acceptation dans l'appli). */
+    const val TERMS_DATE = "2026-10-11"
 }
 
 /**
@@ -28,14 +45,22 @@ object Product {
  * C'est un contrôle automatisé par IA : ni une certification, ni un audit, ni un test d'intrusion.
  */
 object Conformity {
-    const val CHECK_DATE = "2026-10-07"
-    const val MODEL = "Claude Opus 5.5 (claude-opus-5-5)"
+    /** Date et modèle du dernier passage réel des sous-agents `rgpd` et `securite` (les deux le 2026-10-11). */
+    const val CHECK_DATE = "2026-10-11"
+    const val MODEL = "Claude Sonnet 5.5 (claude-sonnet-5-5)"
 
-    /** Constats RGPD encore ouverts (docs/rgpd.md) : élevé, moyen, mineur. */
+    /** Constats RGPD encore ouverts (docs/rgpd.md) : élevé, moyen (« important »), mineur. */
     const val RGPD_OPEN_HIGH = 0
-    const val RGPD_OPEN_MEDIUM = 0
-    const val RGPD_OPEN_MINOR = 1
+    const val RGPD_OPEN_MEDIUM = 4
+    const val RGPD_OPEN_MINOR = 6
+
+    /** Constats de sécurité (OWASP) encore ouverts (docs/securite.md) : critique, élevé, moyen, mineur. */
+    const val SECURITY_OPEN_CRITICAL = 0
+    const val SECURITY_OPEN_HIGH = 1
+    const val SECURITY_OPEN_MEDIUM = 8
+    const val SECURITY_OPEN_MINOR = 6
 }
+
 
 /**
  * Quel texte afficher pour le certificat d'une signature (appli et site, une seule règle).

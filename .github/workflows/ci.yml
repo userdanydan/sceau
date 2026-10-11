@@ -1,0 +1,69 @@
+# Intégration et mise en production continues.
+#  - À chaque push et pull request : tests des 5 modules, gate de couverture (80 %) et jar du serveur (`ciCheck`),
+#    exactement la commande documentée dans CLAUDE.md : rien de propre à la CI.
+#  - À chaque push sur main, si `check` est vert : mise en production du serveur sur la VM Oracle, par le même
+#    script que depuis le Mac (deploy/oracle/deploy.sh), puis vérification que le site répond en HTTPS.
+# Les installateurs de l'appli ont leur propre pipeline, déclenché par un tag de version (release.yml).
+# Actions épinglées par empreinte de commit (et non par étiquette, qu'un tiers peut déplacer) : les jobs qui
+# déploient tiennent la clé SSH de la VM. Dependabot (.github/dependabot.yml) propose les mises à jour.
+name: CI
+on:
+  push:
+    branches: [main]
+  pull_request:
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  # Jamais deux mises en production en parallèle ; une nouvelle annule l'ancienne si elle n'a pas fini ses tests.
+  cancel-in-progress: true
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-java@de7274f081f381c8f8158605e0321c36c376e2e6 # v6.0.1
+        with: { distribution: temurin, java-version: 21 }
+      - uses: gradle/actions/setup-gradle@3f5f9adaf7d9fecd50b5935e54106014257a94e6 # v6.4.0
+      # Testcontainers (Postgres) utilise le Docker du runner.
+      - run: ./gradlew ciCheck
+      - if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: rapports
+          path: |
+            */build/reports/
+          retention-days: 7
+
+  deploy:
+    needs: check
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    # Secrets de dépôt (les « environnements » GitHub demandent un forfait payant pour un dépôt privé) : ils ne
+    # sont pas transmis aux pull requests venant d'un fork, et seuls ce job et `publish` les lisent.
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-java@de7274f081f381c8f8158605e0321c36c376e2e6 # v6.0.1
+        with: { distribution: temurin, java-version: 21 }
+      - uses: gradle/actions/setup-gradle@3f5f9adaf7d9fecd50b5935e54106014257a94e6 # v6.4.0
+      # La VM est en ARM (Ampere) et le runner en x86 : QEMU fait tourner l'unique étape RUN du Dockerfile.
+      - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
+      - name: Clé de déploiement et empreinte du serveur
+        env:
+          SSH_KEY: ${{ secrets.SCEAU_DEPLOY_SSH_KEY }}
+          KNOWN_HOSTS: ${{ secrets.SCEAU_KNOWN_HOSTS }}
+        run: |
+          install -m 700 -d ~/.ssh
+          printf '%s\n' "$SSH_KEY" > ~/.ssh/deploy && chmod 600 ~/.ssh/deploy
+          printf '%s\n' "$KNOWN_HOSTS" > ~/.ssh/known_hosts_sceau
+      - name: Mise en production
+        env:
+          SCEAU_HOST: ${{ vars.SCEAU_HOST }}
+          SCEAU_DOMAIN: ${{ vars.SCEAU_DOMAIN }}
+          SCEAU_SSH_KEY: /home/runner/.ssh/deploy
+          SCEAU_KNOWN_HOSTS: /home/runner/.ssh/known_hosts_sceau
+        run: sh deploy/oracle/deploy.sh
+      - if: always()
+        run: rm -f ~/.ssh/deploy

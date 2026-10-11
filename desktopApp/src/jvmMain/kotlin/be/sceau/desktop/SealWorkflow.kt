@@ -135,9 +135,14 @@ class SealWorkflow(
  * - Effacement à la volée : un registre écrit par une version antérieure (avec nom de fichier, nom du signataire,
  *   texte des réserves) est réécrit sous forme minimale dès sa première lecture, les champs superflus disparaissent.
  */
-class SealRegistry(private val file: File) {
+class SealRegistry(private val file: File, private val now: () -> Instant = Instant::now) {
     private val json = Json { prettyPrint = true; ignoreUnknownKeys = true }
 
+    /**
+     * Les sceaux du registre. Effacement à la volée à chaque lecture : un registre d'ancien format est réécrit sous
+     * forme minimale, et une publication arrivée à échéance perd son code de retrait (le serveur a effacé la page, le
+     * code ne protège plus rien et n'a pas à rester sur le disque ni dans les sauvegardes du poste).
+     */
     fun all(): List<SealRecord> {
         if (!file.exists()) return emptyList()
         val text = file.readText()
@@ -145,27 +150,42 @@ class SealRegistry(private val file: File) {
             file.renameTo(File(file.path + ".corrupt"))
             return emptyList()
         }
-        if (LEGACY_FIELDS.any { "\"$it\"" in text }) write(records)
-        return records
+        val current = records.map { if (expired(it)) it.copy(published = false, withdrawalCode = null, publishedUntil = null) else it }
+        if (current != records || LEGACY_FIELDS.any { "\"$it\"" in text }) write(current)
+        return current
     }
+
+    private fun expired(r: SealRecord): Boolean =
+        r.publishedUntil?.let { until -> runCatching { !Instant.parse(until).isAfter(now()) }.getOrDefault(false) } ?: false
 
     fun add(record: SealRecord) = write(all() + record)
 
-    fun markPublished(sealId: String, published: Boolean) =
-        write(all().map { if (it.sealId == sealId) it.copy(published = published) else it })
+    /** Publié avec [withdrawalCode] jusqu'à [until], ou retiré (code effacé : il ne sert plus). */
+    fun markPublished(sealId: String, published: Boolean, withdrawalCode: String? = null, until: Instant? = null) =
+        write(all().map {
+            if (it.sealId != sealId) it
+            else it.copy(published = published, withdrawalCode = withdrawalCode.takeIf { published }, publishedUntil = until?.toString().takeIf { published })
+        })
+
+    fun find(sealId: String): SealRecord? = all().firstOrNull { it.sealId == sealId }
 
     /** Retire un sceau du registre (droit à l'effacement côté signataire). */
     fun remove(sealId: String) = write(all().filterNot { it.sealId == sealId })
 
+    /** Le fichier contient les codes de retrait : lisible par son seul propriétaire ([AppDirs.ownerOnly]). */
     private fun write(records: List<SealRecord>) {
         file.parentFile?.mkdirs()
         file.writeText(json.encodeToString(records))
+        AppDirs.ownerOnly(file)
     }
 
     companion object {
         /** Champs des anciennes versions, à ne plus conserver. */
         private val LEGACY_FIELDS = listOf("documentName", "signerName", "mentionText", "reservations")
 
-        fun default() = SealRegistry(File(System.getProperty("user.home"), "Library/Application Support/Sceau/seals.json"))
+        /** Le registre de l'utilisateur, dans le dossier de données de son système ([AppDirs.dataDir]). */
+        fun defaultFile() = File(AppDirs.dataDir(), "seals.json")
+
+        fun default() = SealRegistry(defaultFile())
     }
 }
